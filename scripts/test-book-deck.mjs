@@ -291,6 +291,12 @@ for (const direction of [1, -1]) {
   assert.equal(promotedPane.props.style.x, "0%", "FIRST promotion render cannot bind the old -100% progress before a MotionValue frame flush");
   assert.equal(fixture.progress.value, 0, "promotion synchronizes normalized position before repaint");
 }
+for (const previousBookId of ["b", "c"]) {
+  const fixture = deck({ activeBook: c, previousBookId, progressValue: -1, locked: true });
+  const ghost = fixture.tree.props.children[1];
+  assert.ok(!ghost, "promotion and the following locked frame never mount a static neighbor/outgoing snapshot behind the active book");
+  assert.equal(fixture.tree.props.children[0].length, 1, "only the promoted real viewer remains after its outgoing peer translated offscreen");
+}
 
 // Execute the real switch callback with stubbed UI/data: old content must stay
 // selected through fetch/preparation/readiness/translation; errors keep it.

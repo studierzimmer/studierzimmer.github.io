@@ -3,6 +3,7 @@ import { useLocation, useNavigate, type Location } from "react-router-dom";
 import { useInlineSiteEditing } from "@/components/SiteEditControl";
 
 const bookRoute = (pathname: string) => pathname === "/notebooks" || pathname.startsWith("/notebooks/") || pathname === "/sketches" || pathname === "/books" || pathname.startsWith("/book/");
+const homeRoute = (pathname: string) => pathname === "/" || pathname === "/private";
 
 /** Keep the old route mounted until all of its visible pieces have folded away.
  * Also handles browser Back/Forward, not only our own navigation buttons. */
@@ -28,7 +29,7 @@ export default function RouteChoreography({ children }: { children: (location: L
     return () => { cancelAnimationFrame(firstFrame); cancelAnimationFrame(secondFrame); };
   }, [displayLocation.pathname, oceanSurface]);
   const content = inline.editing ? inline.draft : inline.settings;
-  const palette = (pathname: string) => pathname === "/"
+  const palette = (pathname: string) => homeRoute(pathname)
     ? { background: content.menu_background_color ?? "#ffffff", color: content.menu_color }
     : pathname === "/bio"
       ? { background: content.bio_background_color ?? "#ffffff", color: content.bio_color }
@@ -46,7 +47,7 @@ export default function RouteChoreography({ children }: { children: (location: L
       setLeaving(false);
       return;
     }
-    if (nextLocation.pathname === displayLocation.pathname || (bookRoute(nextLocation.pathname) && bookRoute(displayLocation.pathname))) {
+    if (nextLocation.pathname === displayLocation.pathname || (bookRoute(nextLocation.pathname) && bookRoute(displayLocation.pathname)) || (homeRoute(nextLocation.pathname) && homeRoute(displayLocation.pathname))) {
       setLeaving(false);
       setDisplayLocation(nextLocation);
       return;
@@ -64,7 +65,7 @@ export default function RouteChoreography({ children }: { children: (location: L
     const pending: Promise<unknown>[] = [];
     const animations: Animation[] = [];
     const root = stage.current;
-    const selectedMenu = displayLocation.pathname === "/" ? root?.querySelector<HTMLElement>(".portfolio-menu[data-selected-menu]") : null;
+    const selectedMenu = homeRoute(displayLocation.pathname) ? root?.querySelector<HTMLElement>(".portfolio-menu[data-selected-menu]") : null;
     const exitFrames: Keyframe[] = [
       { scale: "1", offset: 0 }, { scale: ".994", offset: .09 }, { scale: "1.018", offset: .2 },
       { scale: ".97", offset: .34 }, { scale: "1.075", offset: .52 }, { scale: "0", offset: 1 },
@@ -93,6 +94,19 @@ export default function RouteChoreography({ children }: { children: (location: L
     });
     visible.forEach((element, index) => {
       fold(element, 760, Math.min(280, (visible.length - index - 1) * 36));
+    });
+    // Text navigation slides right, outside the scale-only blossom candidates.
+    const navigation = root ? [...root.querySelectorAll<HTMLElement>("[data-section-navigation-exit]")] : [];
+    navigation.forEach((element) => {
+      if (reduced || !element.animate || element.closest('[aria-hidden="true"], [inert]')) return;
+      const rect = element.getBoundingClientRect();
+      if (rect.width <= 0 || rect.height <= 0 || rect.left >= window.innerWidth || rect.bottom <= 0 || rect.top >= window.innerHeight) return;
+      const animation = element.animate([
+        { transform: getComputedStyle(element).transform },
+        { transform: `translateX(${window.innerWidth + 32}px)` },
+      ], { duration: 760, easing: "cubic-bezier(.64,0,.78,-.18)", fill: "forwards" });
+      animations.push(animation);
+      pending.push(animation.finished.catch(() => undefined));
     });
     if (displayLocation.pathname === "/navigate") {
       // The ocean owns its aperture; wait for its reverse reveal as well.

@@ -1,5 +1,7 @@
-import React, { useCallback, useEffect, useState } from "react";
+import React, { useCallback, useEffect, useRef, useState } from "react";
 import { useLocation } from "react-router-dom";
+import { useInlineSiteEditing } from "@/contexts/InlineSiteEditingContext";
+import { isPortfolioAnalyticsPath, PORTFOLIO_ANALYTICS_TARGETS } from "@/lib/portfolioAnalytics";
 import {
   ANALYTICS_CONSENT_EVENT,
   readAnalyticsConsent,
@@ -122,6 +124,9 @@ function isAnalyticsTargetType(
 
 export default function AnalyticsConsent() {
   const location = useLocation();
+  const { isAdmin, editing, authLoading } = useInlineSiteEditing();
+  const privateTrafficBlocked = isPortfolioAnalyticsPath(location.pathname) && (authLoading !== false || isAdmin || editing);
+  const lastPageView = useRef<string | null>(null);
   const [consent, setConsent] = useState<ConsentState>(() =>
     readAnalyticsConsent()
   );
@@ -150,16 +155,19 @@ export default function AnalyticsConsent() {
   }, []);
 
   useEffect(() => {
-    if (consent !== "analytics") return;
+    if (consent !== "analytics") { lastPageView.current = null; return; }
+    if (privateTrafficBlocked) return;
+    if (isPortfolioAnalyticsPath(location.pathname) && lastPageView.current === location.pathname) return;
+    lastPageView.current = location.pathname;
     void trackAnalyticsEvent({
       eventName: "page_view",
       path: location.pathname,
     });
-  }, [consent, location.pathname]);
+  }, [consent, location.pathname, privateTrafficBlocked]);
 
   useEffect(() => {
     const trackNamedClick = (event: MouseEvent) => {
-      if (readAnalyticsConsent() !== "analytics") return;
+      if (readAnalyticsConsent() !== "analytics" || privateTrafficBlocked) return;
       const target =
         event.target instanceof Element
           ? event.target.closest<HTMLElement>("[data-analytics-event]")
@@ -177,6 +185,9 @@ export default function AnalyticsConsent() {
       ) {
         return;
       }
+      // Private routes may only send the same constant generic actions as the
+      // dedicated helper, even if a future child accidentally adds public attrs.
+      if (isPortfolioAnalyticsPath(location.pathname) && (eventName !== "navigation_click" || targetType !== "interface" || !Object.values(PORTFOLIO_ANALYTICS_TARGETS).some((value) => value === targetId))) return;
 
       void trackAnalyticsEvent({
         eventName,
@@ -187,7 +198,7 @@ export default function AnalyticsConsent() {
 
     document.addEventListener("click", trackNamedClick, true);
     return () => document.removeEventListener("click", trackNamedClick, true);
-  }, []);
+  }, [privateTrafficBlocked, location.pathname]);
 
   return (
     <>

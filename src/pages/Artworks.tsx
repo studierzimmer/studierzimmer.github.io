@@ -12,6 +12,7 @@ import { orderGalleryArtworks, reorderGalleryArtwork } from "@/lib/artworkOrder"
 import ArtworkImageCarousel from "@/components/artworks/ArtworkImageCarousel";
 import ArtworkImageFields from "@/components/artworks/ArtworkImageFields";
 import ArtworkReorderHandle from "@/components/artworks/ArtworkReorderHandle";
+import DecodedImage from "@/components/artworks/DecodedImage";
 import "./Artworks.css";
 
 const ModelPreview = lazy(() => import("@/components/artworks/ArtworkModelPreview"));
@@ -76,7 +77,7 @@ function Preview({ item, model, active, animate, documentVisible, priority, deta
   const image = item.kind === "image" ? item.media_url : item.poster_url;
   // React 18 passes the lowercase native hint through without an unknown-prop
   // warning. Only one actually visible source receives eager/high priority.
-  return image ? <img src={image} alt={detail ? item.description || item.title : ""} loading={priority ? "eager" : "lazy"} {...{ fetchpriority: priority ? "high" : "auto" }} decoding="async" draggable={false} onLoad={(event) => onDimensions(event.currentTarget.naturalWidth, event.currentTarget.naturalHeight)} /> : <span className="artwork-preview-status">3D</span>;
+  return image ? <DecodedImage src={image} alt={detail ? item.description || item.title : ""} loading={priority ? "eager" : "lazy"} {...{ fetchpriority: priority ? "high" : "auto" }} decoding="async" draggable={false} onLoad={(event) => onDimensions(event.currentTarget.naturalWidth, event.currentTarget.naturalHeight)} /> : <span className="artwork-preview-status">3D</span>;
 }
 
 function Card({ item, order, model, scrollRoot, reducedMotion, documentVisible, priority, selected, centered, detailOpen, editing, alignGrid = false, reorderDisabled = false, onReorder, onSelect, onClose, onModelReady, onRemoveDraft }: {

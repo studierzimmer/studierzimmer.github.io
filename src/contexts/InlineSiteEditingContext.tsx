@@ -12,6 +12,7 @@ interface InlineFields {
 interface InlineSiteEditingState {
   editing: boolean;
   isAdmin: boolean;
+  authLoading: boolean;
   settings: SiteSettings;
   draft: SiteSettings;
   dirty: boolean;
@@ -30,7 +31,7 @@ const InlineSiteEditingContext = createContext<InlineSiteEditingState | null>(nu
 /** One draft shared by the actual page fields and its compact save controls. */
 export function InlineSiteEditingProvider({ children }: { children: ReactNode }) {
   const { settings, loading, saveSettings } = useSiteContent();
-  const { isAdmin } = useAdminSession();
+  const { isAdmin, loading: authLoading } = useAdminSession();
   const [editing, setEditing] = useState(false);
   const [draft, setDraft] = useState(settings);
   const [saving, setSaving] = useState(false);
@@ -118,7 +119,7 @@ export function InlineSiteEditingProvider({ children }: { children: ReactNode })
     return () => window.removeEventListener("beforeunload", beforeUnload);
   }, [dirty]);
 
-  const value = useMemo(() => ({ editing, isAdmin, settings, draft: editing ? draft : settings, dirty, loading, saving, error, update, begin, cancel, save, registerFields }), [begin, cancel, dirty, draft, editing, error, isAdmin, loading, registerFields, save, saving, settings, update]);
+  const value = useMemo(() => ({ editing, isAdmin, authLoading, settings, draft: editing ? draft : settings, dirty, loading, saving, error, update, begin, cancel, save, registerFields }), [authLoading, begin, cancel, dirty, draft, editing, error, isAdmin, loading, registerFields, save, saving, settings, update]);
   return <InlineSiteEditingContext.Provider value={value}>{children}</InlineSiteEditingContext.Provider>;
 }
 

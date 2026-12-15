@@ -447,6 +447,7 @@ function carouselFixture(changes = {}, { deferSheetAnimations = false } = {}) {
   const primaryNode = { type: "img", props: { src: primary, "data-persistent-cover": true } };
   let props = { images: [primary, second, third, "/original-four.png", "/original-five.png"], children: primaryNode, title: "Original title", open: false, active: false, reducedMotion: false, width: 240, height: 180, viewportWidth: 390, ...changes };
   const api = compile("../src/components/artworks/ArtworkImageCarousel.tsx", (id) => {
+    if (id === "./DecodedImage") return { default: "DecodedImage" }; // Native decode lifecycle is tested separately by test-decoded-image.
     if (id === "react") return harness.react;
     if (id === "react/jsx-runtime") return jsx;
     if (id === "framer-motion") return {
@@ -473,6 +474,7 @@ const ribbon = (tree) => nodes(tree, (node) => node.props?.className === "artwor
 const sheets = (tree) => nodes(tree, (node) => node.props?.["data-image-index"] !== undefined);
 const sheetPose = (sheet, open) => sheet.props.variants[open ? "open" : "closed"];
 const carouselRoot = (tree) => nodes(tree, (node) => node.props?.role === "group")[0];
+const imageNode = (node) => node.type === "img" || node.type === "DecodedImage";
 const counter = (tree) => nodeText(nodes(tree, (node) => node.props?.["aria-live"] === "polite")[0]);
 function keyEvent(key) {
   return { key, prevented: 0, stopped: 0, preventDefault() { this.prevented++; }, stopPropagation() { this.stopped++; } };
@@ -482,11 +484,12 @@ function keyEvent(key) {
   let tree = fixture.render();
   assert.equal(carouselRoot(tree).props.tabIndex, -1);
   assert.equal(ribbon(tree).props.drag, false, "a closed cover remains owned by the artwork selection handler");
-  assert.equal(nodes(tree, (node) => node.type === "img").length, 1, "offscreen stacks do not request every original");
+  assert.equal(nodes(tree, imageNode).length, 1, "offscreen stacks do not request every original");
   const closedKey = keyEvent("ArrowRight"); carouselRoot(tree).props.onKeyDown(closedKey);
   assert.equal(closedKey.prevented, 0, "a closed stack does not hijack gallery keyboard input");
   tree = fixture.render({ active: true }); tree = fixture.render();
-  assert.deepEqual(nodes(tree, (node) => node.type === "img").map((node) => node.props.src), [primary, second, third], "nearby closed stacks warm only two extras and keep original URLs");
+  assert.deepEqual(nodes(tree, imageNode).map((node) => node.props.src), [primary, second, third], "nearby closed stacks warm only two extras and keep original URLs");
+  assert.ok(nodes(tree, (node) => node.type === "DecodedImage").every((node) => node.props.loading === "lazy" && node.props.decoding === "async"), "extra sheets use the decoded-image gate without changing loading hints");
   assert.ok(sheets(tree).slice(1).every((sheet) => sheetPose(sheet, false).y > 0 && sheetPose(sheet, false).x < 0), "extra sheets visibly stack behind the cover");
   const firstCover = nodes(tree, (node) => node.props?.["data-persistent-cover"])[0];
   assert.equal(firstCover, fixture.primaryNode);
@@ -502,18 +505,18 @@ function keyEvent(key) {
   const end = keyEvent("End"); carouselRoot(tree).props.onKeyDown(end); tree = fixture.render(); tree = fixture.render();
   assert.equal(counter(tree), "5 / 5");
   assert.equal(nodes(tree, (node) => node.props?.["aria-label"] === "Immagine successiva")[0].props.disabled, true);
-  assert.ok(nodes(tree, (node) => node.type === "img").some((node) => node.props.src === "/original-five.png"), "keyboard selection loads the current original, not a thumbnail derivative");
+  assert.ok(nodes(tree, imageNode).some((node) => node.props.src === "/original-five.png"), "keyboard selection loads the current original, not a thumbnail derivative");
   const home = keyEvent("Home"); carouselRoot(tree).props.onKeyDown(home); tree = fixture.render();
   assert.equal(counter(tree), "1 / 5");
   const escape = keyEvent("Escape"); carouselRoot(tree).props.onKeyDown(escape);
   assert.equal(escape.prevented, 0); assert.equal(escape.stopped, 0, "Escape remains owned by the gallery close handler");
-  const warmed = nodes(tree, (node) => node.type === "img").map((node) => node.props.src);
+  const warmed = nodes(tree, imageNode).map((node) => node.props.src);
   tree = fixture.render({ open: false, active: false }); tree = fixture.render();
   assert.equal(fixture.x.get(), 0);
-  assert.deepEqual(nodes(tree, (node) => node.type === "img").map((node) => node.props.src), warmed, "closing retains warmed image nodes for the refolding transition");
+  assert.deepEqual(nodes(tree, imageNode).map((node) => node.props.src), warmed, "closing retains warmed image nodes for the refolding transition");
   assert.equal(nodes(tree, (node) => node.props?.["data-persistent-cover"])[0], firstCover);
   assert.ok(sheets(tree).every((sheet) => !Object.hasOwn(sheetPose(sheet, true), "opacity") && !Object.hasOwn(sheetPose(sheet, false), "opacity") && !Object.hasOwn(sheet.props.style, "opacity")), "neither opening nor closing fades the original images");
-  assert.ok(nodes(tree, (node) => node.type === "img").every((node) => !node.props.srcSet && !node.props.srcset), "the component never substitutes lower-resolution source variants");
+  assert.ok(nodes(tree, imageNode).every((node) => !node.props.srcSet && !node.props.srcset), "the component never substitutes lower-resolution source variants");
 }
 {
   const fixture = carouselFixture({ active: true, open: true });
@@ -589,13 +592,13 @@ function keyEvent(key) {
 {
   const fixture = carouselFixture({ active: true });
   let tree = fixture.render(); tree = fixture.render();
-  nodes(sheets(tree)[1], (node) => node.type === "img")[0].props.onLoad({ currentTarget: { naturalWidth: 10000, naturalHeight: 1000 } });
+  nodes(sheets(tree)[1], imageNode)[0].props.onLoad({ currentTarget: { naturalWidth: 10000, naturalHeight: 1000 } });
   tree = fixture.render();
   const extra = sheets(tree)[1];
   assert.equal(extra.props.style.height, undefined, "extra sheets never inherit the cover's fixed-height rectangle");
   assert.equal(sheetPose(extra, false).width / sheetPose(extra, false).height, 10);
   assert.equal(sheetPose(extra, true).width / sheetPose(extra, true).height, 10);
-  assert.equal(nodes(extra, (node) => node.type === "img")[0].props.src, second);
+  assert.equal(nodes(extra, imageNode)[0].props.src, second);
 }
 {
   const fixture = carouselFixture({ active: true, open: true }, { deferSheetAnimations: true });
@@ -606,7 +609,7 @@ function keyEvent(key) {
   assert.ok(fixture.calls.dragCancels > cancellations, "closing explicitly cancels the active Framer drag controller");
   fixture.advanceTime(400);
   tree = fixture.render({ width: 160, height: 120 });
-  nodes(sheets(tree)[1], (node) => node.type === "img")[0].props.onLoad({ currentTarget: { naturalWidth: 9000, naturalHeight: 2000 } });
+  nodes(sheets(tree)[1], imageNode)[0].props.onLoad({ currentTarget: { naturalWidth: 9000, naturalHeight: 2000 } });
   tree = fixture.render();
   fixture.advanceTime(259);
   assert.equal(fixture.calls.sheetSets.length, 0, "an unfinished fold remains animated until its original deadline");

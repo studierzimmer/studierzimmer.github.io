@@ -1,6 +1,8 @@
 import { supabase } from "@/lib/supabase";
 import { buildHourlyAnalyticsReport, romeDayInterval, type AnalyticsSessionArrival, type HourlyAnalyticsReport } from "@/lib/hourlyAnalytics";
 export type { HourlyAnalyticsPoint, HourlyAnalyticsReport } from "@/lib/hourlyAnalytics";
+import { buildPortfolioAnalyticsReport, PORTFOLIO_ANALYTICS_PATHS, PORTFOLIO_ANALYTICS_TARGETS, type PortfolioAnalyticsReport } from "@/lib/portfolioAnalytics";
+export type { PortfolioAnalyticsReport } from "@/lib/portfolioAnalytics";
 
 export interface AnalyticsSummary {
   visits: number;
@@ -166,4 +168,34 @@ export async function loadHourlyAnalyticsReport(day: string): Promise<HourlyAnal
     if (!page.length || rows.length > expected) throw new Error("Caricamento incompleto delle statistiche. Riprova.");
   }
   return buildHourlyAnalyticsReport(day, rows);
+}
+
+/** Read only constant, consented Portfolio counters; never private content. */
+export async function loadPortfolioAnalyticsReport(rangeDays: number): Promise<PortfolioAnalyticsReport> {
+  if (!Number.isInteger(rangeDays) || rangeDays < 1 || rangeDays > 90) throw new Error("Intervallo statistiche non valido.");
+  const { data: allowed, error: adminError } = await supabase.rpc("is_admin");
+  if (adminError) throw asError(adminError, "Impossibile verificare l’accesso alle statistiche.");
+  if (allowed !== true) throw new Error("Accedi come amministratore per vedere le statistiche del Portfolio.");
+  const to = new Date().toISOString(), from = new Date(Date.parse(to) - rangeDays * 86400000).toISOString();
+  const rows: Array<{ id: string | number; session_id: string; target_id: string }> = [], ids = new Set<string>();
+  let expected: number | null = null;
+  for (;;) {
+    const { data, error, count } = await supabase.from("analytics_events")
+      .select("id,session_id,target_id,recorded_at", { count: "exact" })
+      .eq("event_name", "navigation_click").eq("target_type", "interface")
+      .in("path", [...PORTFOLIO_ANALYTICS_PATHS]).in("target_id", Object.values(PORTFOLIO_ANALYTICS_TARGETS))
+      .gte("recorded_at", from).lt("recorded_at", to)
+      .order("recorded_at", { ascending: true }).order("id", { ascending: true }).range(rows.length, rows.length + 999);
+    if (error) throw asError(error, "Impossibile caricare le statistiche del Portfolio.");
+    if (!Number.isInteger(count) || count < 0) throw new Error("Impossibile verificare il caricamento completo del Portfolio.");
+    if (expected === null) expected = count;
+    else if (count !== expected) throw new Error("Le statistiche sono cambiate. Aggiorna il Portfolio.");
+    for (const row of data ?? []) {
+      if (ids.has(String(row.id))) throw new Error("Statistiche del Portfolio incomplete. Riprova.");
+      ids.add(String(row.id)); rows.push(row);
+    }
+    if (rows.length === expected) break;
+    if (!data?.length || rows.length > expected) throw new Error("Statistiche del Portfolio incomplete. Riprova.");
+  }
+  return buildPortfolioAnalyticsReport(rows, from, to);
 }

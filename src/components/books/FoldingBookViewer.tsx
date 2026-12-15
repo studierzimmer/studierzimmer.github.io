@@ -23,6 +23,8 @@ import type { BookComment, BookRichDocument } from "@/types/bookComments";
 import { bookRichFromText, reconcileBookRichText, safeBookRichDocument } from "@/lib/bookRichText";
 import BookCommentFocusView from "@/components/books/BookCommentFocusView";
 import BookRichText from "@/components/books/BookRichText";
+import SheetListIcon from "@/components/navigation/SheetListIcon";
+import { scheduleBookOpeningHint } from "@/components/books/bookOpeningHint";
 import BookRichTextEditor from "@/components/books/BookRichTextEditor";
 import { BOOK_VIEW_MODE_EVENT, bookFoldViewOffset, bookLeafSide, bookSingleViewScale, bookSpreadLeaves, bookSpreadStart, bookViewDragOffset, commitsBookViewDrag, guardBookNativeTap, normalizeBookPointerCoordinates, planBookPageTurn, readBookViewMode, saveBookViewMode, type BookViewMode } from "@/components/books/bookViewMode";
 import "@/components/books/bookViewMode.css";
@@ -52,6 +54,10 @@ interface FoldingBookViewerProps {
   bookMotionClassName?: string;
   autoOpenOnActivate?: boolean;
   controlsActive?: boolean;
+  onList?: () => void;
+  listExpanded?: boolean;
+  listControls?: string;
+  listLabel?: string;
   onPageChange?: (pageIndex: number) => void;
   onReady?: (bookId: string) => void;
   onCreateComment?: (input: CreatePageCommentRequest) => Promise<void>;
@@ -316,6 +322,10 @@ export default function FoldingBookViewer({
   bookMotionClassName = "is-visible",
   autoOpenOnActivate = false,
   controlsActive = true,
+  onList,
+  listExpanded = false,
+  listControls,
+  listLabel = "Scegli libro",
   onPageChange,
   onReady,
   onCreateComment,
@@ -372,6 +382,8 @@ export default function FoldingBookViewer({
   const initialLeafRef = useRef(safeInitialPage);
   const [viewMode, setViewMode] = useState<BookViewMode>(readBookViewMode);
   const [toolbarVisible, setToolbarVisible] = useState(() => typeof document === "undefined" || document.querySelector<HTMLElement>('[data-portfolio-navigation][data-section="sketches"]')?.dataset.navigationVisible !== "false");
+  const [controlsEntered, setControlsEntered] = useState(false);
+  const modeControlsVisible = controlsActive && toolbarVisible && controlsEntered;
   const viewModeRef = useRef(viewMode);
   viewModeRef.current = viewMode;
   const flipInitializedRef = useRef(false);
@@ -491,28 +503,18 @@ export default function FoldingBookViewer({
 
   useEffect(() => () => pointerCoordinatesCleanupRef.current?.(), []);
   useEffect(() => {
-    if (!autoOpenOnActivate || autoOpenedRef.current || pages.length < 2 || currentPage !== 0 || !readyNotifiedRef.current || !/\bis-visible\b/.test(bookMotionClassName)) return;
-    let canceled = false, pending = false;
-    const intent = pageTurnIntentRef.current;
-    const open = () => {
-      if (canceled || pending || autoOpenedRef.current) return;
-      if (pageTurnIntentRef.current !== intent) { autoOpenedRef.current = true; return; }
-      const engine = bookRef.current?.pageFlip();
-      if (!engine || engine.getState() !== "read" || magnifierOpenRef.current || commentDraftRef.current || focusedCommentRef.current) return;
-      pending = true;
-      void imageScheduler.preparePage(1).then((prepared) => {
-        pending = false;
-        if (canceled || !prepared || autoOpenedRef.current) return;
-        if (pageTurnIntentRef.current !== intent) { autoOpenedRef.current = true; return; }
-        if (currentPageRef.current !== 0 || engine.getState() !== "read" || magnifierOpenRef.current || commentDraftRef.current || focusedCommentRef.current) return;
-        autoOpenedRef.current = true;
-        engine.flipNext();
-      });
-    };
-    const unsubscribe = imageScheduler.subscribe(open);
-    open();
-    return () => { canceled = true; unsubscribe(); };
-  }, [autoOpenOnActivate, bookMotionClassName, currentPage, imageScheduler, layoutMeasured, pages.length]);
+    if (!autoOpenOnActivate || autoOpenedRef.current || pages.length < 2 || currentPageRef.current !== 0 || !readyNotifiedRef.current || !/\bis-visible\b/.test(bookMotionClassName)) return;
+    if (window.matchMedia("(prefers-reduced-motion: reduce)").matches) { autoOpenedRef.current = true; return; }
+    return scheduleBookOpeningHint({
+      engine: () => bookRef.current?.pageFlip(),
+      canRun: () => !magnifierOpenRef.current && !zoomClosingRef.current && !commentDraftRef.current && !focusedCommentRef.current && !activeGestureRef.current,
+      atCover: () => currentPageRef.current === 0,
+      intent: () => pageTurnIntentRef.current,
+      consumed: autoOpenedRef,
+      prepare: () => imageScheduler.preparePage(1),
+      subscribe: imageScheduler.subscribe,
+    });
+  }, [autoOpenOnActivate, bookMotionClassName, imageScheduler, layoutMeasured, pages.length]);
   const flushPendingResize = useCallback(() => {
     if (pageFlipBusyRef.current || activeGestureRef.current || magnifierOpenRef.current || commentDraftRef.current || focusedCommentRef.current) return;
     const next = pendingResizeRef.current;
@@ -1222,8 +1224,15 @@ export default function FoldingBookViewer({
   }, []);
 
   useLayoutEffect(() => {
-    if (modeControlsRef.current) modeControlsRef.current.inert = !toolbarVisible || !controlsActive;
-  }, [toolbarVisible, controlsActive]);
+    if (modeControlsRef.current) modeControlsRef.current.inert = !modeControlsVisible;
+  }, [modeControlsVisible]);
+  useEffect(() => {
+    setControlsEntered(false);
+    if (!controlsActive) return;
+    let second = 0;
+    const first = window.requestAnimationFrame(() => { second = window.requestAnimationFrame(() => setControlsEntered(true)); });
+    return () => { window.cancelAnimationFrame(first); window.cancelAnimationFrame(second); };
+  }, [controlsActive]);
 
   useLayoutEffect(() => {
     const visible = bookSpreadLeaves(currentPage, pages.length);
@@ -1243,7 +1252,26 @@ export default function FoldingBookViewer({
         return;
       }
       if (!gesture || gesture.pointerId !== claim.detail.pointerId) return;
+      const native = bookRef.current?.pageFlip() as (PageFlipApi & Parameters<typeof guardBookNativeTap>[0] & {
+        getUI?: () => { touchPoint?: unknown };
+        getRender?: () => { finishAnimation: () => void; setBottomPage: (page: null) => void; setFlippingPage: (page: null) => void; clearShadow: () => void };
+      }) | undefined;
+      // Only a still-held page gesture may transfer ownership. Never interrupt
+      // an already committed page-turn animation or change the selected leaf.
+      if (native?.getState?.() === "flipping") { event.preventDefault(); return; }
+      const ui = native?.getUI?.();
+      if (ui) ui.touchPoint = null; // Also invalidates PageFlip's delayed touch-start callback.
+      native?.userStop?.({ x: 0, y: 0 }, true);
+      const controller = native?.getFlipController?.() as ({ reset?: () => void; setState?: (state: PageFlipState) => void }) | undefined;
+      const render = native?.getRender?.();
+      // PageFlip 2.0.7 is version-pinned by OwnedFlipBook. Reset calculation
+      // BEFORE finishing a corner animation: its callback must not commit a flip.
+      controller?.reset?.();
+      render?.finishAnimation(); render?.setBottomPage(null); render?.setFlippingPage(null); render?.clearShadow();
+      controller?.setState?.("read");
       activeGestureRef.current = null;
+      viewerOwnsNativeTapRef.current = false;
+      viewGestureNativeBlockedRef.current = false;
       lastTapRef.current.time = 0;
       pageTurnIntentRef.current += 1;
       clearTapTimer();
@@ -1793,12 +1821,13 @@ export default function FoldingBookViewer({
       {magnifierOpen && typeof document !== "undefined"
         ? createPortal(bookStage, document.body)
         : bookStage}
-      {controlsActive && createPortal(<div data-book-comment-ui="true" data-book-view-controls="true" className="book-view-controls" onPointerDown={(event) => event.stopPropagation()} onClick={(event) => event.stopPropagation()}>
-        <div ref={modeControlsRef} className={`book-view-mode-controls ${toolbarVisible ? "is-revealed" : "is-concealed"}`} role="group" aria-label="Visualizzazione del libro" aria-hidden={!toolbarVisible}>
-          <button type="button" tabIndex={toolbarVisible ? 0 : -1} aria-label="Pagina singola" aria-pressed={viewMode === "single"} disabled={!toolbarVisible || magnifierOpen || zoomClosing || foldShadowActive || Boolean(commentDraft) || Boolean(focusedComment)} onClick={() => changeViewMode("single")}><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M6 3.5h12v17H6z"/><path d="M9 7h6M9 10h6"/></svg></button>
-          <button type="button" tabIndex={toolbarVisible ? 0 : -1} aria-label="Doppia pagina" aria-pressed={viewMode === "double"} disabled={!toolbarVisible || magnifierOpen || zoomClosing || foldShadowActive || Boolean(commentDraft) || Boolean(focusedComment)} onClick={() => changeViewMode("double")}><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M2.5 4.5h8L12 6l1.5-1.5h8v15h-8L12 21l-1.5-1.5h-8zM12 6v15"/><path d="M5.5 8h3M15.5 8h3"/></svg></button>
+      {createPortal(<div data-book-comment-ui="true" data-book-view-controls="true" className="book-view-controls" aria-hidden={!controlsActive} onPointerDown={(event) => event.stopPropagation()} onClick={(event) => event.stopPropagation()}>
+        <div ref={modeControlsRef} className={`book-view-mode-controls ${modeControlsVisible ? "is-revealed" : "is-concealed"}`} role="group" aria-label="Visualizzazione del libro" aria-hidden={!modeControlsVisible}>
+          {onList && <button type="button" className="book-list-control" tabIndex={modeControlsVisible ? 0 : -1} aria-label={listLabel} aria-expanded={listExpanded} aria-controls={listControls} disabled={!modeControlsVisible || magnifierOpen || zoomClosing || foldShadowActive || Boolean(commentDraft) || Boolean(focusedComment)} onClick={onList}><SheetListIcon /></button>}
+          <button type="button" tabIndex={modeControlsVisible ? 0 : -1} aria-label="Pagina singola" aria-pressed={viewMode === "single"} disabled={!modeControlsVisible || magnifierOpen || zoomClosing || foldShadowActive || Boolean(commentDraft) || Boolean(focusedComment)} onClick={() => changeViewMode("single")}><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M6 3.5h12v17H6z"/><path d="M9 7h6M9 10h6"/></svg></button>
+          <button type="button" tabIndex={modeControlsVisible ? 0 : -1} aria-label="Doppia pagina" aria-pressed={viewMode === "double"} disabled={!modeControlsVisible || magnifierOpen || zoomClosing || foldShadowActive || Boolean(commentDraft) || Boolean(focusedComment)} onClick={() => changeViewMode("double")}><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M2.5 4.5h8L12 6l1.5-1.5h8v15h-8L12 21l-1.5-1.5h-8zM12 6v15"/><path d="M5.5 8h3M15.5 8h3"/></svg></button>
         </div>
-        {magnifierOpen && <button type="button" className="book-zoom-exit" aria-label="Esci dallo zoom" disabled={zoomClosing} onClick={closeMagnifier}><svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="10" cy="10" r="6.5"/><path d="m15 15 6 6M7 10h6"/></svg></button>}
+        {controlsActive && magnifierOpen && <button type="button" className="book-zoom-exit" aria-label="Esci dallo zoom" disabled={zoomClosing} onClick={closeMagnifier}><svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="10" cy="10" r="6.5"/><path d="m15 15 6 6M7 10h6"/></svg></button>}
       </div>, document.body)}
       {commentDraft && createPortal(
         <form data-book-comment-ui="true" className="book-comment-draft-panel" style={{ top: editorTop ?? undefined, bottom: editorTop === null ? editorBottom : undefined, maxHeight: editorMaxHeight ?? undefined, background: draftBackground, color: draftTextColor }} onSubmit={(event) => { event.preventDefault(); void submitCommentDraft(); }}>

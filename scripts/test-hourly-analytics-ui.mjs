@@ -162,9 +162,12 @@ for (const [day, count] of [["2026-03-29", 23], ["2026-11-25", 24], ["2026-10-25
     if (id === "react") return { ...harness.react, default: harness.react };
     if (id === "react/jsx-runtime") return jsx;
     if (id === "./AdminHourlyTraffic") return { default: "AdminHourlyTraffic", AnalyticsTrafficExclusionControl: "AnalyticsTrafficExclusionControl" };
+    if (id === "./AdminPortfolioTraffic") return { default: "AdminPortfolioTraffic" };
+    if (id === "@/lib/portfolioAnalytics") return { portfolioAnalyticsLabel: (value) => value };
     if (id === "@/services/analyticsTracker") return { ANALYTICS_TRAFFIC_EXCLUSION_EVENT: "exclusion-changed", readAnalyticsTrafficExclusion: () => ({ ...exclusion }), setAnalyticsTrafficExcluded: (value) => { exclusionWrites.push(value); exclusion = { ...exclusion, excluded: value, reason: value ? "browser" : null }; } };
     if (id === "@/services/analyticsRepository") return {
       loadAnalyticsReport: async (range) => { dailyRequests.push(range); return daily; },
+      loadPortfolioAnalyticsReport: async () => ({ from: "2026-10-25", to: "2026-11-25", visits: 0, bookViews: 0, gridViews: 0, projectOpens: 0, notebookSelections: 0 }),
       loadHourlyAnalyticsReport: (day) => { const request = deferred(); hourlyRequests.push({ day, ...request }); return request.promise; },
     };
     throw new Error(`Unexpected container dependency: ${id}`);

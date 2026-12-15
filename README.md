@@ -357,6 +357,77 @@ npm run deploy
 Live site: https://www.studierzimmer.ch (the GitHub Pages URL redirects here).
 Keep `public/CNAME` in the build so deployments preserve the existing custom domain.
 
+## Private Portfolio · local preview
+
+For an online-faithful local preview, run `npm run dev:portfolio:remote`.
+The working preview is `http://localhost:8080/` (ordinary `npm run dev` also
+uses the local remote-mode configuration). Reuse it if already running.
+It uses the existing Supabase configuration from the environment, explicitly
+loads current remote CMS content, disables the demo and enables the remote
+Portfolio interface. It does not import local drafts, seed content, change
+passwords, migrate SQL or publish. Admin Save actions use the real backend;
+do not use them during read-only verification. Local/demo session tokens are
+invalid in remote mode. No `.env` file is overwritten.
+
+Run `npm run dev:portfolio` with Node.js 22+ to start the isolated demo at
+`http://127.0.0.1:5173/`. No `.env` files are modified. Both Supabase clients
+are isolated from production, and demo drafts/uploads use this browser's
+IndexedDB. Existing remote content and the database remain unchanged.
+
+Hold BIO for four seconds to open the password panel; a brief click still opens
+Bio. After two seconds, an in-place tremor precedes the titles' independent
+scatter and viewport-edge bounces; the held BIO target stays anchored. The
+password panel lets the titles coast to a stop in their scattered pose. Closing it returns the titles
+and colours to idle; successful access reveals Portfolio only after that return
+and the password overlay's exit are complete. Releasing an intentional hold
+early cancels navigation. Demo guest password: `portfolio`.
+The direct `/private` link follows the normal splash and menu, then automatically
+performs the same BIO hold once to reveal the password. Cancelling returns to the
+ordinary menu without reopening it. It does not bypass the password or persist
+guest access across reloads.
+Portfolio reuses the folding notebook viewer, with a paginated 4-column × 3-row
+desktop grid (12 projects per page; responsive on mobile). Drag upward on the
+notebook/background to reach projects, downward to return, and horizontally on
+the projects frame to change grid page. Native horizontal page folding remains
+independent. Arrow keys provide equivalent keyboard navigation.
+The demo Manager is `/admin?section=portfolio`, password `admin-local`.
+These are local demo credentials, not a production security boundary.
+The Portfolio Manager manages its own private notebook collection (up to 50
+notebooks, 300 original-resolution pages each). A legacy single notebook is
+retained as the first entry without any automatic database write. The public
+Notebooks catalog is independent. Selecting another private notebook restores
+its own page position. The three bottom controls share the public viewer's
+slide-up/idle-hide behavior; book contents stay centered between the upper
+navigation and lower controls.
+Guest access is memory-only and survives navigation between this app's sections,
+including returning to the menu from Portfolio. Refreshing or leaving the loaded
+document locks it again. Existing demo tokens are never restored into remote mode.
+The ZIP was integrated manually to preserve the existing public CMS, request
+timeouts, notebook state and deployment configuration; its installer and SQL
+were not executed. Tests use synthetic data and mocked remote services.
+
+The supplied ZIP's SQL describes the RPCs `sz_portfolio_unlock/read/save` and
+the private bucket `sz-private-portfolio-v1`. The V4 text supplied separately
+was truncated after unlock. The complete conservative replacement is
+`supabase/sql/repair_private_portfolio.sql`. With explicit owner approval, it
+was applied to the configured project on 2026-12-15. All four RPCs and the
+private bucket were verified; ten existing CMS/Storage collections retained
+identical row counts and fingerprints. The comparison is stored locally in
+`artifacts/performance/portfolio-repair-preservation.json`. No default guest
+password was installed: the owner chooses it in Portfolio Manager. Offline
+PostgreSQL tests use real pgcrypto and synthetic Storage/auth fixtures.
+The follow-up `20261215195927_extend_private_portfolio_notebooks.sql` migration
+was also applied with owner approval. It only replaces the existing save and
+guest-download helpers to support optional private notebooks; all 14 inspected
+content/Storage/session/RPC-contract fingerprints remain unchanged. Evidence:
+`artifacts/performance/portfolio-notebooks-preservation.json`.
+
+Gallery images keep their original URLs and resolution. A small indeterminate
+grey bar covers native loading/decoding (not a guessed byte percentage); the
+image remains hidden until fully decoded, then enters with an elastic scale.
+Already-cached images avoid the loading-bar flash. Pageflip internals are not
+changed by this image presentation layer.
+
 ## Private traffic statistics
 
 The admin statistics panel includes arrivals by hour for a selected day in
@@ -379,3 +450,11 @@ collection from the production browser used for editing and testing. This is a
 separate preference from consent and must be enabled on each working browser
 and device. It does not delete old records. If persistent browser storage is
 unavailable, the panel explains that exclusion lasts only for the current tab.
+
+Portfolio reports add generic visit, notebook-view, project-grid, project-open
+and notebook-selection counters to the existing admin statistics. Collection
+requires analytics consent and excludes administrators, editors and local
+previews. Giving consent after entry records the current loaded view, not past
+clicks. Private titles, item IDs, media URLs, passwords and guest tokens are never
+included. The `/private` gateway has its own generic page label. These reports
+reuse the existing analytics schema and require no further SQL migration.

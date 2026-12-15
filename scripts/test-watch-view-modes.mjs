@@ -88,7 +88,10 @@ listeners.get("pointerdown")({ target: new Element("[data-watch-info-toggle]") }
 listeners.get("pointerdown")({ target: new Element("[data-watch-info-panel]") }); assert.equal(infoOpen, true);
 listeners.get("pointerdown")({ target: new Element("elsewhere") }); assert.equal(infoOpen, false);
 cleanup(); assert.equal(listeners.size, 0);
-assert.match(watchSource, />List<\/button>/);
+assert.match(watchSource, /onList=\{/);
+assert.match(watchSource, /listExpanded=\{modelListOpen\}/);
+assert.match(watchSource, /listControls="watch-model-library"/);
+assert.doesNotMatch(watchSource, />List<\/button>/, "the list is now an icon control, not a toolbar word");
 assert.doesNotMatch(watchSource, />Index<\/button>/);
 
 const jsx = (type, props) => ({ type, props: props ?? {} });

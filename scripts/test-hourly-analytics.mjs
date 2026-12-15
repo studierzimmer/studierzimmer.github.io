@@ -48,6 +48,7 @@ const row = (id, session, at, extra = {}) => ({ id, session_id: session, recorde
 function repositoryFixture({ rows = [], cap = 1000, failureAt = -1, allowed = true, adminError = null, missingCount = false } = {}) {
   const queries = []; let fromCalls = 0;
   const api = compile(read("src/services/analyticsRepository.ts"), (id) => {
+    if (id === "@/lib/portfolioAnalytics") return {};
     if (id === "@/lib/hourlyAnalytics") return helper;
     if (id !== "@/lib/supabase") throw new Error(`Unexpected ${id}`);
     return { supabase: {

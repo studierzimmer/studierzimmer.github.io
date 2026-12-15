@@ -90,6 +90,7 @@ visit(ast);
 let clears = 0;
 const context = vm.createContext({
   book: { id: "active" }, commentMode: false,
+  bookRef: { current: null }, viewerOwnsNativeTapRef: { current: false }, viewGestureNativeBlockedRef: { current: false },
   activeGestureRef: { current: { pointerId: 7, mode: "page" } },
   magnifierOpenRef: { current: false }, zoomClosingRef: { current: false }, focusedCommentRef: { current: null }, commentDraftRef: { current: null },
   lastTapRef: { current: { time: 99 } }, pageTurnIntentRef: { current: 12 }, suppressPageFlipRef: { current: false }, clearTapTimer: () => clears++,

@@ -1,5 +1,6 @@
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import { animate, motion, useAnimationControls, useDragControls, useMotionValue, useMotionValueEvent, type PanInfo } from "framer-motion";
+import DecodedImage from "./DecodedImage";
 import "./artwork-image-carousel.css";
 
 const spring = { type: "spring" as const, stiffness: 190, damping: 25, mass: .85 };
@@ -163,7 +164,7 @@ export default function ArtworkImageCarousel({ images, children, title, open, ac
         style={{ ...(index === 0 ? { width: "100%", height: "100%" } : {}), zIndex: images.length - index }}
         variants={index === 0 ? { open: { x: 0, y: 0, rotate: 0, scale: 1 }, closed: { x: 0, y: 0, rotate: 0, scale: 1 } } : geometry.poses[index]}
         animate={sheetControls} transition={transition} initial={open ? "open" : "closed"}>
-        {index === 0 ? children : loaded.has(url) ? <img src={url} alt={open ? `${title} — immagine ${index + 1}` : ""} draggable={false} decoding="async" loading="lazy" onLoad={(event) => {
+        {index === 0 ? children : loaded.has(url) ? <DecodedImage src={url} alt={open ? `${title} — immagine ${index + 1}` : ""} draggable={false} decoding="async" loading="lazy" onLoad={(event) => {
           const image = event.currentTarget;
           if (image.naturalWidth && image.naturalHeight) {
             const ratio = image.naturalWidth / image.naturalHeight;

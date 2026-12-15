@@ -48,7 +48,7 @@ assert.deepEqual(ids(helpers.moveMenuItem(moved, "navigate", 99)), [...ids(moved
 assert.equal(api.normalizeSettings({ sketches_book_list_label: "  Catalogo  " }).sketches_book_list_label, "Catalogo");
 assert.equal(api.normalizeSettings({ sketches_book_list_label: "" }).sketches_book_list_label, "Book List");
 assert.equal(api.normalizeSettings({ sketches_book_list_label: "x".repeat(100) }).sketches_book_list_label.length, 80);
-assert.match(fs.readFileSync(new URL("../src/components/navigation/SectionNavigation.tsx", import.meta.url), "utf8"), /section-index-link">Studierzimmer/);
+assert.match(fs.readFileSync(new URL("../src/components/navigation/SectionNavigation.tsx", import.meta.url), "utf8"), /section-index-link">Studier Zimmer/);
 const plain = (value) => JSON.parse(JSON.stringify(value));
 const custom = api.normalizeSettings({
   ...api.DEFAULT_SITE_SETTINGS,
@@ -111,6 +111,8 @@ function componentFixture({ editing = false } = {}) {
   const dependencies = (id) => {
     if (id === "react") return hooks;
     if (id === "react/jsx-runtime") return jsx;
+    if (id === "framer-motion") return { motion: { div: "div", span: "span" }, useReducedMotion: () => false };
+    if (id === "@/components/portfolio/PortfolioAccess") return { PortfolioPassword: "PortfolioPassword", usePortfolioAccess: () => false, usePortfolioHold: () => ({ shouldOpen: () => true }), portfolioSpring: {} };
     if (id === "react-router-dom") return { useNavigate: () => (path) => navigations.push(path) };
     if (id === "@/components/SiteEditControl") return { default: "SiteEditControl", useInlineSiteEditing: () => ({ editing, settings: custom, draft, update }) };
     if (id === "@/hooks/useSiteContent") return { useSiteContent: () => ({ loading: false }), usePublishedFeaturedAvailability: () => true };

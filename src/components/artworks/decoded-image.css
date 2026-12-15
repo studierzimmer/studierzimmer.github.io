@@ -1,0 +1,17 @@
+.decoded-image { position: relative; display: block; width: 100%; height: 100%; min-width: 0; min-height: 0; }
+.decoded-image-media { display: block; width: 100%; height: 100%; object-fit: contain; user-select: none; -webkit-user-drag: none; transform-origin: center; }
+.decoded-image[data-image-state="ready"] > .decoded-image-media { animation: decoded-image-grow 620ms cubic-bezier(.22,.88,.3,1) both; }
+.decoded-image-loader { position: absolute; top: 50%; left: 50%; width: min(72px, 45%); height: 3px; margin-top: -1.5px; transform: translateX(-50%); background: #e7e7e7; overflow: hidden; pointer-events: none; }
+.decoded-image-loader > span { display: block; width: 38%; height: 100%; background: #a4a4a4; transform-origin: center; animation: decoded-image-progress 1250ms cubic-bezier(.45,0,.2,1) infinite; animation-play-state: paused; }
+.decoded-image[data-image-animate="true"] .decoded-image-loader > span { animation-play-state: running; }
+.decoded-image-loader.is-closing { animation: decoded-image-loader-close 240ms cubic-bezier(.55,0,.8,.4) both; }
+.decoded-image-error { position: absolute; inset: 0; z-index: 4; display: grid; place-items: center; background: transparent; }
+.decoded-image-error .decoded-image-retry { min-width: 44px; min-height: 44px; padding: 8px; border: 0; border-radius: 0; background: transparent; color: #777; font: inherit; font-size: 12px; cursor: pointer; }
+.decoded-image-retry:focus-visible { outline: 1px solid currentColor; outline-offset: 3px; }
+.private-project-preview { position: relative; display: block; }
+.private-project-preview > .private-project-open { position: absolute; inset: 0; z-index: 2; width: 100%; height: 100%; padding: 0; }
+.private-project-preview > .decoded-image[data-image-state="error"] { z-index: 3; }
+@keyframes decoded-image-progress { 0% { transform: translateX(-105%) scaleX(.7); } 50% { transform: translateX(90%) scaleX(1.25); } 100% { transform: translateX(270%) scaleX(.7); } }
+@keyframes decoded-image-loader-close { 0% { transform: translateX(-50%) scaleX(1); } 35% { transform: translateX(-50%) scaleX(1.08); } 100% { transform: translateX(-50%) scaleX(0); } }
+@keyframes decoded-image-grow { 0% { transform: scale(0); } 55% { transform: scale(1.035); } 75% { transform: scale(.987); } 100% { transform: scale(1); } }
+@media (prefers-reduced-motion: reduce) { .decoded-image-media, .decoded-image-loader, .decoded-image-loader > span { animation: none !important; } .decoded-image-loader > span { width: 50%; transform: translateX(50%); } }

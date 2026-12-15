@@ -24,6 +24,7 @@ import {
 } from "@/services/bookCommentRepository";
 import { trackAnalyticsEvent } from "@/services/analyticsTracker";
 import BookDeckViewer from "@/components/books/BookDeckViewer";
+import BookLibraryPanel from "@/components/books/BookLibraryPanel";
 import BookDeckViewport, { type BookDeckChoice, type BookDeckHandle } from "@/components/books/BookDeckViewport";
 import { adjacentDeckBook, bookDeckEntry, readBookPageMemory, rememberBookPage, type BookDeckDirection } from "@/components/books/bookDeckState";
 import { prepareBookDeckPages } from "@/components/books/prepareBookDeck";
@@ -91,7 +92,7 @@ const BOOK_SWITCH_LEAVE_TOTAL_DURATION =
 const BOOK_BACKGROUND_MIX_DURATION = 1180;
 const BOOK_VIEWER_READY_TIMEOUT = 6000;
 
-const libraryStyles = `
+export const libraryStyles = `
 .public-book-shell {
   height: 100vh;
   height: 100dvh;
@@ -123,7 +124,8 @@ const libraryStyles = `
 .sketches-heading { position: absolute; left: 50%; max-width: calc(100vw - 220px); transform: translateX(-50%); text-align: center; font-size: 12px; }
 .sketches-heading img { display: block; max-height: 32px; max-width: 100%; object-fit: contain; }
 
-.public-book-shell.is-sketches .public-library-drawer {
+.public-book-shell.is-sketches .public-library-drawer,
+.public-library-drawer.is-notebook-list {
   top: 0;
   left: auto;
   right: 0;
@@ -136,17 +138,20 @@ const libraryStyles = `
   transform: translate3d(105%, 0, 0);
 }
 
-.public-book-shell.is-sketches .public-library-drawer.is-open {
+.public-book-shell.is-sketches .public-library-drawer.is-open,
+.public-library-drawer.is-notebook-list.is-open {
   transform: translate3d(0, 0, 0);
 }
 
-.public-book-shell.is-sketches .public-library-book-row {
+.public-book-shell.is-sketches .public-library-book-row,
+.public-library-drawer.is-notebook-list .public-library-book-row {
   min-height: 230px;
   padding: 22px 28px;
   gap: 18px;
 }
 
-.public-book-shell.is-sketches .public-library-open-book {
+.public-book-shell.is-sketches .public-library-open-book,
+.public-library-drawer.is-notebook-list .public-library-open-book {
   width: min(300px, 72vw);
 }
 
@@ -291,6 +296,16 @@ const libraryStyles = `
   padding: clamp(8px, 1.6vw, 24px);
   contain: layout;
   isolation: isolate;
+}
+
+/* Reserve the measured toolbar band, without clipping any curling leaf. */
+.public-book-shell.is-sketches .book-deck-pane {
+  box-sizing: border-box;
+  padding-top: var(--book-top-clearance, 104px);
+  padding-bottom: calc(max(12px, env(safe-area-inset-bottom)) + 60px);
+}
+.public-book-shell.is-sketches .book-deck-viewport .public-book-viewport:not(.is-magnified) {
+  height: min(max(80px, calc(100dvh - var(--book-top-clearance, 104px) - max(12px, env(safe-area-inset-bottom)) - 60px)), 1100px);
 }
 
 .public-book-viewport .stf__parent {
@@ -2147,7 +2162,7 @@ export default function PublicBookLibrary({
     const previewUrls = cached ? cached.slice(first, first + (entry.page === 0 ? 1 : 2)).map((page) => page.public_url) : bookPreviews[book.id]?.cover ? [bookPreviews[book.id].cover!.src] : [];
     return { book, previewUrls, edgeUrl: cached?.[entry.page]?.public_url || bookPreviews[book.id]?.cover?.src };
   };
-  const viewer = (book: Book, bookPages: BookPage[], comments: BookComment[], page: number, stageClass: string, autoOpen = false) => <BookDeckViewer book={book} pages={bookPages} comments={comments} commentMode={commentMode} canManageComments={isAdmin && !isBuiltInBook(book.id)} initialPage={page} autoOpenOnActivate={autoOpen} controlsActive={book.id === selectedBookId} bookMotionClassName={stageClass} onBookPageChange={handleBookPageChange} onReady={handleViewerReady} onCreateComment={handleCreateComment} onUpdateComment={handleUpdateComment} onDeleteComment={handleDeleteComment} />;
+  const viewer = (book: Book, bookPages: BookPage[], comments: BookComment[], page: number, stageClass: string, autoOpen = false) => <BookDeckViewer book={book} pages={bookPages} comments={comments} commentMode={commentMode} canManageComments={isAdmin && !isBuiltInBook(book.id)} initialPage={page} autoOpenOnActivate={autoOpen} controlsActive={book.id === selectedBookId} onList={() => setBookBalloonOpen((open) => !open)} listExpanded={bookBalloonOpen} listControls="public-book-library" listLabel={settings.sketches_book_list_label || "Book List"} bookMotionClassName={stageClass} onBookPageChange={handleBookPageChange} onReady={handleViewerReady} onCreateComment={handleCreateComment} onUpdateComment={handleUpdateComment} onDeleteComment={handleDeleteComment} />;
 
   return (
     <div
@@ -2176,17 +2191,10 @@ export default function PublicBookLibrary({
         ))}
       </div>
 
-      {bookBalloonOpen && !loginMounted && (
-        <button
-          type="button"
-          aria-label="Close book list"
-          className="fixed inset-0 z-[141] cursor-default bg-black/0"
-          onClick={() => setBookBalloonOpen(false)}
-        />
-      )}
-
       {navigationMode === "sketches" && (
-        <SectionNavigation section="sketches" title={sketchesMenu?.label ?? "SKETCHES"} onIndex={() => void handleBack()}>
+        <SectionNavigation section="sketches" title={sketchesMenu?.label ?? "SKETCHES"} onIndex={() => void handleBack()}
+          onList={!selectedBook || pages.length === 0 ? () => setBookBalloonOpen((open) => !open) : undefined}
+          listExpanded={bookBalloonOpen} listControls="public-book-library" listLabel={settings.sketches_book_list_label || "Book List"}>
             {isAdmin && (
               <>
                 {selectedBook && !isBuiltInBook(selectedBook.id) && (
@@ -2195,7 +2203,7 @@ export default function PublicBookLibrary({
                 <button type="button" className="sketches-admin" onClick={onLogin} aria-label="Gestisci libri">edit</button>
               </>
             )}
-            {inline.editing ? <input className="section-title-input" aria-label="Testo Book List" value={inline.draft.sketches_book_list_label ?? "Book List"} onChange={(event) => inline.update({ sketches_book_list_label: event.target.value })} /> : <button type="button" onClick={() => setBookBalloonOpen((open) => !open)} aria-label={bookBalloonOpen ? "Chiudi selezione libri" : "Scegli libro"} aria-expanded={bookBalloonOpen} aria-controls="public-book-library">{settings.sketches_book_list_label || "Book List"}</button>}
+            {inline.editing && <input className="section-title-input" aria-label="Testo Book List" value={inline.draft.sketches_book_list_label ?? "Book List"} onChange={(event) => inline.update({ sketches_book_list_label: event.target.value })} />}
         </SectionNavigation>
       )}
 
@@ -2364,111 +2372,7 @@ export default function PublicBookLibrary({
         )}
       </div>}
 
-      <aside
-        id="public-book-library"
-        className={`public-library-drawer fixed z-[150] flex flex-col ${
-          bookBalloonOpen && !loginMounted
-            ? "is-open pointer-events-auto"
-            : "pointer-events-none"
-        }`}
-        aria-hidden={!bookBalloonOpen || loginMounted}
-      >
-        {navigationMode === "legacy" && <button
-          type="button"
-          tabIndex={bookBalloonOpen && !loginMounted ? 0 : -1}
-          onClick={() => setBookBalloonOpen(false)}
-          data-analytics-event="navigation_click"
-          data-analytics-type="interface"
-          data-analytics-id="library-close"
-          className="absolute right-5 top-4 z-10 border-0 bg-transparent px-2 py-1 text-[16px] transition-transform hover:scale-110 sm:right-8"
-          aria-label="Close book list"
-        >
-          ×
-        </button>}
-
-        <div ref={previewScrollRef} className="public-book-scroll min-h-0 flex-1 overflow-y-auto">
-          {loadingBooks ? (
-            <p className="py-6 text-center text-[14px] text-black/50">
-              ...
-            </p>
-          ) : books.length === 0 ? (
-            <p className="py-6 text-center text-[14px] leading-relaxed text-black/55">
-              No published books are available yet.
-            </p>
-          ) : (
-            books.map((book) => {
-              const selected = book.id === selectedBookId;
-              const preview = bookBalloonOpen && visiblePreviewBooks.has(book.id) ? bookPreviews[book.id] : undefined;
-
-              return (
-                <button
-                  key={book.id}
-                  data-preview-book-id={book.id}
-                  type="button"
-                  tabIndex={bookBalloonOpen && !loginMounted ? 0 : -1}
-                  onClick={() => selectBook(book)}
-                  data-analytics-event="navigation_click"
-                  data-analytics-type="book"
-                  data-analytics-id={book.slug}
-                  className={`public-library-book-row ${
-                    selected ? "is-selected" : ""
-                  }`}
-                >
-                  <span
-                    className="public-library-open-book"
-                    aria-hidden="true"
-                  >
-                    <span>
-                      {preview?.lastPage && (
-                        <img
-                          src={preview.lastPage.src}
-                          alt=""
-                          draggable={false}
-                          loading="lazy"
-                          decoding="async"
-                          onError={(event) => {
-                            if (event.currentTarget.dataset.fallbackApplied) {
-                              return;
-                            }
-                            event.currentTarget.dataset.fallbackApplied = "true";
-                            event.currentTarget.src =
-                              preview.lastPage?.fallback ?? "";
-                          }}
-                        />
-                      )}
-                    </span>
-                    <span>
-                      {preview?.cover && (
-                        <img
-                          src={preview.cover.src}
-                          alt=""
-                          draggable={false}
-                          loading="lazy"
-                          decoding="async"
-                          onError={(event) => {
-                            if (event.currentTarget.dataset.fallbackApplied) {
-                              return;
-                            }
-                            event.currentTarget.dataset.fallbackApplied = "true";
-                            event.currentTarget.src =
-                              preview.cover?.fallback ?? "";
-                          }}
-                        />
-                      )}
-                    </span>
-                  </span>
-                  <span className="public-library-book-copy min-w-0">
-                    <h2>{book.title}</h2>
-                    {book.description && (
-                      <p>{book.description}</p>
-                    )}
-                  </span>
-                </button>
-              );
-            })
-          )}
-        </div>
-      </aside>
+      <BookLibraryPanel id="public-book-library" open={bookBalloonOpen && !loginMounted} loading={loadingBooks} scrollRef={previewScrollRef} variant={navigationMode === "sketches" ? "notebook" : "legacy"} analytics books={books.map((book) => ({ id: book.id, title: book.title, description: book.description, analyticsId: book.slug, preview: bookBalloonOpen && visiblePreviewBooks.has(book.id) ? bookPreviews[book.id] : undefined }))} selectedId={selectedBookId} onClose={() => setBookBalloonOpen(false)} onSelect={(id) => { const book = books.find((item) => item.id === id); if (book) selectBook(book); }} />
 
       <main className="public-book-main relative z-10 flex h-full w-full items-center justify-center overflow-hidden">
         {loadingBooks ||

@@ -240,8 +240,10 @@ function homeFixture({ available = false, editing = false, seen = true, featured
   const require = (id) => {
     if (id === "react") return {
       useState(initial) { const index = stateIndex++; if (!(index in slots)) slots[index] = typeof initial === "function" ? initial() : initial; return [slots[index], (value) => { slots[index] = typeof value === "function" ? value(slots[index]) : value; }]; },
-      useRef(current) { return refs[refIndex++] ??= { current }; }, useCallback: (callback) => callback, useEffect() {},
+      useRef(current) { return refs[refIndex++] ??= { current }; }, useCallback: (callback) => callback, useEffect() {}, useLayoutEffect() {},
     };
+    if (id === "framer-motion") return { motion: { div: "div", span: "span" }, useReducedMotion: () => false };
+    if (id === "@/components/portfolio/PortfolioAccess") return { PortfolioPassword: "PortfolioPassword", usePortfolioAccess: () => false, usePortfolioHold: () => ({ shouldOpen: () => true }), portfolioSpring: {} };
     if (id === "react/jsx-runtime") return jsx;
     if (id === "react-router-dom") return { useNavigate: () => (path) => navigations.push(path) };
     if (id === "@/components/SiteEditControl") return { default: "SiteEditControl", useInlineSiteEditing: () => ({ editing, settings, draft: settings, update: () => forbidden("rewrite saved settings while presenting Home") }) };

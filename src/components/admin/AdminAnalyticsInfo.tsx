@@ -8,11 +8,15 @@ import React, {
 import {
   loadAnalyticsReport,
   loadHourlyAnalyticsReport,
+  loadPortfolioAnalyticsReport,
   type AnalyticsDailyPoint,
   type AnalyticsReport,
   type HourlyAnalyticsReport,
+  type PortfolioAnalyticsReport,
 } from "@/services/analyticsRepository";
 import AdminHourlyTraffic, { AnalyticsTrafficExclusionControl } from "./AdminHourlyTraffic";
+import AdminPortfolioTraffic from "./AdminPortfolioTraffic";
+import { portfolioAnalyticsLabel } from "@/lib/portfolioAnalytics";
 import { ANALYTICS_TRAFFIC_EXCLUSION_EVENT, readAnalyticsTrafficExclusion, setAnalyticsTrafficExcluded } from "@/services/analyticsTracker";
 
 type MotionState = "outside" | "entering" | "visible";
@@ -101,6 +105,10 @@ export default function AdminAnalyticsInfo() {
   const [hourlyLoading, setHourlyLoading] = useState(true);
   const [hourlyError, setHourlyError] = useState<string | null>(null);
   const hourlyRequestId = useRef(0);
+  const [portfolioReport, setPortfolioReport] = useState<PortfolioAnalyticsReport | null>(null);
+  const [portfolioLoading, setPortfolioLoading] = useState(true), [portfolioError, setPortfolioError] = useState<string | null>(null);
+  const portfolioRequestId = useRef(0);
+  const invalidatePortfolioRequest = useCallback(() => { portfolioRequestId.current++; }, []);
   const [trafficExclusion, setTrafficExclusion] = useState(readAnalyticsTrafficExclusion);
   const [exclusionError, setExclusionError] = useState<string | null>(null);
 
@@ -137,6 +145,20 @@ export default function AdminAnalyticsInfo() {
     void loadHourly();
     return () => { hourlyRequestId.current += 1; };
   }, [loadHourly]);
+  const loadPortfolio = useCallback(async () => {
+    const request = ++portfolioRequestId.current;
+    setPortfolioLoading(true); setPortfolioError(null);
+    try {
+      const next = await loadPortfolioAnalyticsReport(rangeDays);
+      if (request === portfolioRequestId.current) setPortfolioReport(next);
+    } catch (failure) {
+      if (request === portfolioRequestId.current) setPortfolioError(failure instanceof Error ? failure.message : "Statistiche del Portfolio non disponibili.");
+    } finally { if (request === portfolioRequestId.current) setPortfolioLoading(false); }
+  }, [rangeDays]);
+  useEffect(() => {
+    void loadPortfolio();
+    return invalidatePortfolioRequest;
+  }, [loadPortfolio, invalidatePortfolioRequest]);
 
   useEffect(() => {
     const frame = window.requestAnimationFrame(() => setMotion("entering"));
@@ -321,6 +343,7 @@ export default function AdminAnalyticsInfo() {
       </section>
 
       <AdminHourlyTraffic day={hourlyDay} report={hourlyReport} loading={hourlyLoading} error={hourlyError} onDayChange={setHourlyDay} onRefresh={() => void loadHourly()} {...panel(330)} />
+      <AdminPortfolioTraffic rangeDays={rangeDays} report={portfolioReport} loading={portfolioLoading} error={portfolioError} onRefresh={() => void loadPortfolio()} {...panel(340)} />
 
       <section className="mt-6 grid gap-4 lg:grid-cols-3">
         <article {...panel(350)} className={`${panel(350).className} border border-black/20 p-5`}>
@@ -332,7 +355,7 @@ export default function AdminAnalyticsInfo() {
               {report.breakdown.topTargets.map((target) => (
                 <li key={`${target.targetType}:${target.targetId}`} className="flex gap-3 py-2 text-[12px]">
                   <span className="min-w-0 flex-1 truncate">
-                    {target.targetId} <span className="text-black/40">· {target.targetType}</span>
+                    {portfolioAnalyticsLabel(target.targetId)} <span className="text-black/40">· {target.targetType}</span>
                   </span>
                   <span>{formatNumber(target.count)}</span>
                 </li>

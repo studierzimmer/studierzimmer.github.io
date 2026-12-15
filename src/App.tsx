@@ -21,6 +21,7 @@ import {
 } from "@/components/books/bookSession";
 import AnalyticsConsent from "@/components/privacy/AnalyticsConsent";
 import PortfolioHome from "@/pages/PortfolioHome";
+import { lockPortfolio, PORTFOLIO_DEMO } from "@/services/privatePortfolioRepository";
 import type { ModelCategory } from "@/types/siteContent";
 import { InlineSiteEditingProvider, useInlineSiteEditing } from "@/components/SiteEditControl";
 import RouteChoreography from "@/components/navigation/RouteChoreography";
@@ -28,6 +29,8 @@ import { loadPreparedOceanPage, preloadOceanExperience, setOceanPreloadEnvironme
 import OceanLoadingOverlay from "@/components/ocean/OceanLoadingOverlay";
 
 const AdminPortal = lazy(() => import("@/components/admin/AdminPortal"));
+const PrivatePortfolio = lazy(() => import("@/pages/PrivatePortfolio"));
+const PrivatePortfolioManager = lazy(() => import("@/components/admin/PrivatePortfolioManager"));
 const PublicBookLibrary = lazy(() => import("@/components/books/PublicBookLibrary"));
 const loadOceanPage = loadPreparedOceanPage;
 const Index = lazy(loadOceanPage);
@@ -51,6 +54,7 @@ const AdminRoute = () => {
     navigate("/navigate");
   };
 
+  if (PORTFOLIO_DEMO && new URLSearchParams(window.location.search).get("section") === "portfolio") return <PrivatePortfolioManager />;
   return (
     <AdminPortal
       onBack={() => navigate("/")}
@@ -113,6 +117,8 @@ const WatchRoute = ({ category }: { category?: ModelCategory }) => {
 
 const DisplayedViewport = ({ location }: { location: Location }) => {
   const { pathname } = location;
+  // Guest Portfolio access lasts for this loaded document, including route
+  // changes back to the menu. It is still forgotten on refresh/document exit.
   const showsOceanBackground = pathname === "/navigate";
   const isAdministration = pathname === "/login" || pathname === "/admin";
 
@@ -149,7 +155,9 @@ const DisplayedViewport = ({ location }: { location: Location }) => {
       <Suspense fallback={<div className="fixed inset-0 bg-white" />}>
         <Routes location={location}>
           <Route path="/" element={<PortfolioHome />} />
+          <Route path="/private" element={<PortfolioHome autoAccess />} />
           <Route path="/bio" element={<Bio />} />
+          <Route path="/portfolio" element={<PrivatePortfolio />} />
           <Route path="/artworks" element={<Artworks />} />
           <Route path="/fashion" element={<Navigate to="/fashionandjewelry" replace />} />
           <Route path="/featured-in" element={<Artworks featuredOnly />} />
@@ -182,6 +190,13 @@ const DisplayedViewport = ({ location }: { location: Location }) => {
 const AppViewport = () => {
   const destination = useLocation();
   const inline = useInlineSiteEditing();
+  useEffect(() => {
+    // Also cover browser navigation/BFCache: a restored document must not
+    // revive a private guest session merely because JS memory was retained.
+    const forget = () => lockPortfolio();
+    window.addEventListener("pagehide", forget);
+    return () => window.removeEventListener("pagehide", forget);
+  }, []);
   useEffect(() => {
     const ocean = destination.pathname === "/navigate";
     setOceanPreloadIntent(ocean);

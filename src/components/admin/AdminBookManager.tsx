@@ -38,9 +38,11 @@ import {
   type ArchiveSection,
 } from "@/types/archiveSections";
 import "./AdminWorkspace.css";
+import { PORTFOLIO_ENABLED } from "@/services/privatePortfolioRepository";
 
 const AdminSiteSettings = lazy(() => import("./AdminSiteSettings"));
 const AdminArtworkManager = lazy(() => import("./AdminArtworkManager"));
+const PrivatePortfolioManager = lazy(() => import("./PrivatePortfolioManager"));
 const AdminBookCommentsManager = lazy(() => import("./AdminBookCommentsManager"));
 
 interface AdminBookManagerProps {
@@ -353,10 +355,10 @@ export default function AdminBookManager({
   );
   const [books, setBooks] = useState<Book[]>([]);
   const [managerSection, setManagerSection] = useState<
-    "books" | "models" | "characters" | "sections" | "info" | "sito" | "artworks"
+    "books" | "models" | "characters" | "sections" | "info" | "sito" | "artworks" | "portfolio"
   >(() => {
     const section = new URLSearchParams(window.location.search).get("section");
-    return section === "sito" || section === "artworks" ? section : "books";
+    return section === "sito" || section === "artworks" || (PORTFOLIO_ENABLED && section === "portfolio") ? section : "books";
   });
   const [archiveSections, setArchiveSections] = useState<ArchiveSection[]>(
     DEFAULT_ARCHIVE_SECTIONS
@@ -978,6 +980,7 @@ export default function AdminBookManager({
         >
           <span>Opere & Featured In</span>
         </button>
+        {PORTFOLIO_ENABLED && <button type="button" onClick={() => setManagerSection("portfolio")} aria-current={managerSection === "portfolio" ? "page" : undefined} className={`admin-section-column ${managerSection === "portfolio" ? "is-active" : ""}`}><span>Portfolio</span></button>}
         <button
           type="button"
           onClick={() => setManagerSection("info")}
@@ -994,7 +997,9 @@ export default function AdminBookManager({
         key={managerSection}
         className="admin-manager-content admin-section-surface"
       >
-      {managerSection === "sito" || managerSection === "artworks" ? (
+      {managerSection === "portfolio" ? (
+        <main className="mx-auto w-full max-w-[1300px] px-5 pb-12 sm:px-8"><Suspense fallback={<p role="status">Caricamento…</p>}><PrivatePortfolioManager /></Suspense></main>
+      ) : managerSection === "sito" || managerSection === "artworks" ? (
         <main className="mx-auto w-full max-w-[1300px] px-5 pb-12 sm:px-8">
           <Suspense fallback={<p role="status">Caricamento…</p>}>
             {managerSection === "sito" ? <AdminSiteSettings /> : <AdminArtworkManager />}

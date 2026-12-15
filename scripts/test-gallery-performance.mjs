@@ -204,6 +204,7 @@ function componentRequire(id) {
   if (id === "framer-motion") return { LayoutGroup: "LayoutGroup", motion: new Proxy({}, { get: (_, name) => `motion.${String(name)}` }), useReducedMotion: () => false };
   if (id === "@/components/SiteEditControl") return { useInlineSiteEditing: () => ({ registerFields: () => () => {} }) };
   if (id === "@/lib/artworkImages") return artworkImageHelpers;
+  if (id === "@/components/artworks/DecodedImage") return { default: "DecodedImage" };
   if (id === "@react-three/fiber") return { Canvas: "Canvas", useFrame: (callback) => { frameCallback = callback; } };
   if (id === "@react-three/drei") return {};
   if (id === "three" || id === "three-stdlib" || id.endsWith(".css") || id.startsWith("@/")) return {};
@@ -222,6 +223,7 @@ const base = { item: image, active: true, animate: true, documentVisible: true, 
   ];
   assert.equal(gallery.firstVisibleImageId({ getBoundingClientRect: () => ({ top: 0, bottom: 844 }), querySelectorAll: () => cards }), "visible", "priority follows the actually visible image, including restored scroll");
   const images = cards.map((_, index) => { harness.reset(); return gallery.Preview({ ...base, priority: index === 1 }); });
+  assert.ok(images.every(({ type }) => type === "DecodedImage"), "all gallery photographs use the decoded native-image gate");
   assert.equal(images.filter(({ props }) => props.loading === "eager" && props.fetchpriority === "high").length, 1);
   assert.ok(images.every(({ props }) => props.src === image.media_url && props.decoding === "async"), "full source URLs/bytes are never resized or rewritten");
 }

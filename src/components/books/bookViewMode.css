@@ -6,9 +6,9 @@
 .public-book-viewport[data-book-view-mode="single"],.public-book-viewport[data-book-view-mode="single"] .book-page-clip { overflow:visible; }
 .book-page-canvas { position:absolute; left:0; top:0; transform-origin:0 0; }
 .book-view-controls { position:fixed; right:max(12px,env(safe-area-inset-right)); bottom:max(12px,env(safe-area-inset-bottom)); z-index:225; display:flex; align-items:center; gap:4px; color:#8b949b; pointer-events:none; }
-.book-view-mode-controls { display:flex; align-items:center; gap:4px; transform-origin:100% 100%; transition:transform 480ms cubic-bezier(.22,.88,.3,1); }
-.book-view-mode-controls.is-revealed { transform:translate3d(0,0,0) scale(1); pointer-events:auto; }
-.book-view-mode-controls.is-concealed { transform:translate3d(10px,10px,0) scale(0); pointer-events:none; }
+.book-view-mode-controls { display:flex; align-items:center; gap:4px; transition:transform 760ms cubic-bezier(.22,1.18,.36,1); }
+.book-view-mode-controls.is-revealed { transform:translateY(0); pointer-events:auto; }
+.book-view-mode-controls.is-concealed { transform:translateY(calc(100% + max(20px, env(safe-area-inset-bottom)))); transition-timing-function:cubic-bezier(.64,0,.78,-.18); pointer-events:none; }
 .book-view-controls button { display:flex; align-items:center; justify-content:center; width:44px; min-height:44px; border:0; border-radius:0; padding:8px; background:transparent; color:inherit; }
 .book-view-controls button[aria-pressed="true"] { color:#37434c; }
 .book-view-controls button:disabled { opacity:.4; }

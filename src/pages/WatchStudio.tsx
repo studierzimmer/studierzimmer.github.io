@@ -1895,7 +1895,7 @@ export default function WatchStudio({
     <>
       <style>{watchStudioStyles}</style>
 
-      <SectionNavigation section={category ?? "models"} onIndex={onBack} onInfo={handleInfoToggle} infoExpanded={infoOpen} infoControls="watch-model-info"><button type="button" aria-expanded={modelListOpen} aria-controls="watch-model-library" onClick={() => { setInfoOpen(false); setModelListOpen((open) => !open); }}>List</button></SectionNavigation>
+      <SectionNavigation section={category ?? "models"} onIndex={onBack} onInfo={handleInfoToggle} infoExpanded={infoOpen} infoControls="watch-model-info" onList={() => { setInfoOpen(false); setModelListOpen((open) => !open); }} listExpanded={modelListOpen} listControls="watch-model-library" listLabel={modelListOpen ? "Chiudi selezione oggetti" : "Scegli oggetto"} />
       <SiteEditControl section={category ?? "models"} />
 
       <div

@@ -1,8 +1,13 @@
 import { createClient } from "@supabase/supabase-js";
+import { automaticAnalyticsTrafficExclusion } from "@/lib/analyticsTrafficExclusion";
 
-const supabaseUrl = import.meta.env.VITE_SUPABASE_URL as string | undefined;
+// The explicitly enabled local Portfolio demo never reuses production auth or
+// contacts the configured remote, even if a developer starts Vite normally.
+const portfolioOffline = import.meta.env.DEV && import.meta.env.VITE_PRIVATE_PORTFOLIO_DEMO === "true" && automaticAnalyticsTrafficExclusion(false, typeof location === "undefined" ? undefined : location.hostname) === "local";
 
-const supabasePublishableKey = (
+const supabaseUrl = portfolioOffline ? "http://127.0.0.1:54321" : import.meta.env.VITE_SUPABASE_URL as string | undefined;
+
+const supabasePublishableKey = portfolioOffline ? "local-demo-no-production-key" : (
   import.meta.env.VITE_SUPABASE_PUBLISHABLE_KEY ||
   import.meta.env.VITE_SUPABASE_ANON_KEY
 ) as string | undefined;
@@ -14,6 +19,7 @@ export const supabaseConfigurationError = "Supabase non è configurato: imposta 
 // mounting. Requests fail explicitly while local/default content stays usable.
 const configuredFetch = async (input: RequestInfo | URL, options: RequestInit = {}): Promise<Response> => {
   if (!supabaseConfigured) throw new Error(supabaseConfigurationError);
+  if (portfolioOffline) throw new Error("Anteprima Portfolio locale: richieste Supabase disattivate.");
   const controller = new AbortController();
   const abort = () => controller.abort();
   if (options.signal?.aborted) abort();
@@ -38,9 +44,10 @@ export const supabase = createClient(
   {
     global: { fetch: configuredFetch },
     auth: {
-      persistSession: true,
-      autoRefreshToken: true,
-      detectSessionInUrl: true,
+      persistSession: !portfolioOffline,
+      autoRefreshToken: !portfolioOffline,
+      detectSessionInUrl: !portfolioOffline,
+      ...(portfolioOffline ? { storageKey: "studierzimmer-portfolio-offline-auth" } : {}),
     },
   }
 );
