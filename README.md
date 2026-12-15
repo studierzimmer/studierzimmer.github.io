@@ -390,6 +390,14 @@ desktop grid (12 projects per page; responsive on mobile). Drag upward on the
 notebook/background to reach projects, downward to return, and horizontally on
 the projects frame to change grid page. Native horizontal page folding remains
 independent. Arrow keys provide equivalent keyboard navigation.
+Portfolio sections are now an ordered collection: drag upward for the next
+section and downward for the previous one, including consecutive grids or
+notebook sections. The Manager can add, rename, reorder and remove sections,
+choosing Notebook or Grid when creating one. Each section keeps its own books,
+projects and view position; removing an entry never deletes stored originals.
+Limits remain defensive: 50 sections, 50 notebooks per notebook section, 300
+pages per notebook / projects per grid, and a 1 MB manifest. Compatibility
+aliases preserve old single-notebook and two-section documents.
 The demo Manager is `/admin?section=portfolio`, password `admin-local`.
 These are local demo credentials, not a production security boundary.
 The Portfolio Manager manages its own private notebook collection (up to 50
@@ -421,6 +429,27 @@ was also applied with owner approval. It only replaces the existing save and
 guest-download helpers to support optional private notebooks; all 14 inspected
 content/Storage/session/RPC-contract fingerprints remain unchanged. Evidence:
 `artifacts/performance/portfolio-notebooks-preservation.json`.
+The ordered-section extension is
+`20261215220010_portfolio_sections_private_jewelry.sql`. It validates each
+section and authorizes private downloads from all referenced sections, never
+listing or signing unrelated files. Migrated Jewelry catalogue rows remain
+admin-readable, read-only recovery records and are excluded by restrictive
+public-read guards. New Jewelry content is managed only in Portfolio; the
+former public menu entry is hidden and its routes open `/private`.
+Moving formerly public images requires a separate Storage API transfer with
+byte/hash verification before retiring public copies; SQL metadata alone
+cannot make public-bucket files private. Historical downloads/browser caches
+cannot be recalled. Never rerun an older repair without the subsequent ordered
+section migration, or its older validator will replace the extended one.
+Guest image delivery uses the read-only `portfolio-media` Edge Function: it
+validates the existing expiring Portfolio capability through the read RPC and
+checks the exact manifest reference before retrieving bytes server-side. This
+does not depend on custom request headers being forwarded into Storage RLS.
+The function performs its own capability authentication (`verify_jwt=false` is
+intentional for modern publishable keys); unauthenticated, expired and orphan
+requests fail closed. No signed/public URL, service-role key or guest capability
+is returned. Responses are `no-store`; the browser retains only revocable Blob
+URLs. Owner uploads/previews continue to use normal administrator Storage auth.
 
 Gallery images keep their original URLs and resolution. A small indeterminate
 grey bar covers native loading/decoding (not a guessed byte percentage); the

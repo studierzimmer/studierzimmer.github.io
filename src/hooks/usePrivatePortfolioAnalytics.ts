@@ -8,15 +8,17 @@ interface Options {
   mode: "book" | "grid";
   bookReady: boolean;
   ownerOrAuthPending: boolean;
+  /** Local view identity only; never included in a telemetry payload. */
+  viewRevision?: number;
 }
 type ClickAction = "project_open" | "notebook_select";
 interface Token { privacy: number; options: number; guard: number }
-interface ModeEntry { mode: Options["mode"]; sent: boolean; pending: Token | null }
+interface ModeEntry { mode: Options["mode"]; revision: number; sent: boolean; pending: Token | null }
 
 /** Current, authorized generic traffic only. No content/identifier arguments. */
 export default function usePrivatePortfolioAnalytics(options: Options): (action: ClickAction) => void {
   const latest = useRef(options); latest.current = options;
-  const state = useRef({ alive: false, privacy: 0, signature: "", optionsKey: [options.unlocked, options.loaded, options.mode, options.bookReady, options.ownerOrAuthPending].join(":"), optionsRevision: 0, guardKey: [options.unlocked, options.loaded, options.ownerOrAuthPending].join(":"), guardRevision: 0, visitSent: false, visitPending: null as Token | null, entry: { mode: options.mode, sent: false, pending: null } as ModeEntry });
+  const state = useRef({ alive: false, privacy: 0, signature: "", optionsKey: [options.unlocked, options.loaded, options.mode, options.bookReady, options.ownerOrAuthPending, options.viewRevision ?? 0].join(":"), optionsRevision: 0, guardKey: [options.unlocked, options.loaded, options.ownerOrAuthPending].join(":"), guardRevision: 0, visitSent: false, visitPending: null as Token | null, entry: { mode: options.mode, revision: options.viewRevision ?? 0, sent: false, pending: null } as ModeEntry });
   const runRef = useRef<() => void>(() => {});
   const permitted = useCallback(() => {
     const current = latest.current;
@@ -25,13 +27,13 @@ export default function usePrivatePortfolioAnalytics(options: Options): (action:
   const run = useCallback(() => {
     const current = state.current;
     const refreshOptions = () => {
-      const next = [latest.current.unlocked, latest.current.loaded, latest.current.mode, latest.current.bookReady, latest.current.ownerOrAuthPending].join(":");
+      const next = [latest.current.unlocked, latest.current.loaded, latest.current.mode, latest.current.bookReady, latest.current.ownerOrAuthPending, latest.current.viewRevision ?? 0].join(":");
       if (next !== current.optionsKey) { current.optionsKey = next; current.optionsRevision++; }
       const guard = [latest.current.unlocked, latest.current.loaded, latest.current.ownerOrAuthPending].join(":");
       if (guard !== current.guardKey) { current.guardKey = guard; current.guardRevision++; }
     };
     refreshOptions();
-    if (current.entry.mode !== latest.current.mode) current.entry = { mode: latest.current.mode, sent: false, pending: null };
+    if (current.entry.mode !== latest.current.mode || current.entry.revision !== (latest.current.viewRevision ?? 0)) current.entry = { mode: latest.current.mode, revision: latest.current.viewRevision ?? 0, sent: false, pending: null };
     if (!permitted()) return;
     if (!current.visitSent) {
       if (current.visitPending) return;
@@ -78,7 +80,7 @@ export default function usePrivatePortfolioAnalytics(options: Options): (action:
       window.removeEventListener("storage", privacyChanged);
     };
   }, []);
-  useEffect(() => { run(); }, [options.unlocked, options.loaded, options.mode, options.bookReady, options.ownerOrAuthPending, run]);
+  useEffect(() => { run(); }, [options.unlocked, options.loaded, options.mode, options.bookReady, options.ownerOrAuthPending, options.viewRevision, run]);
   return useCallback((action: ClickAction) => {
     if ((action !== "project_open" && action !== "notebook_select") || !permitted()) return;
     void trackPortfolioInteraction(action).catch(() => false);

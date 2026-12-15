@@ -54,6 +54,8 @@ export interface SiteSettings {
 
 export interface ArtworkItem {
   id: string;
+  /** Retained migration record; never part of the public catalogue. */
+  portfolio_section_id?: string | null;
   title: string;
   year: number;
   kind: "image" | "video" | "model";

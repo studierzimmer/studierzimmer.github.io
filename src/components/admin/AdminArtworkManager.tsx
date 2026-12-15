@@ -19,8 +19,14 @@ function messageFrom(error: unknown): string {
   return error instanceof Error ? error.message : "Unable to save the artwork.";
 }
 
+/** Canonical private entries are edited only in the Portfolio manager. */
+function isPublicManagedArtwork(item: ArtworkItem): boolean {
+  return item.portfolio_section_id == null;
+}
+
 export default function AdminArtworkManager({ onArtworksChanged }: { onArtworksChanged?: () => void }) {
-  const { items, loading, error: loadError } = useArtworks(true);
+  const { items: allItems, loading, error: loadError } = useArtworks(true);
+  const items = allItems.filter(isPublicManagedArtwork);
   const [models, setModels] = useState<ThreeDModel[]>([]);
   const [modelError, setModelError] = useState<string | null>(null);
   const [draft, setDraft] = useState<ArtworkItem>(() => emptyArtwork(0));
@@ -49,7 +55,7 @@ export default function AdminArtworkManager({ onArtworksChanged }: { onArtworksC
 
   const resetFiles = () => { setMediaFile(null); setPosterFile(null); setFormVersion((version) => version + 1); };
   const edit = (item: ArtworkItem) => {
-    if (busy || imagesBusyRef.current) return;
+    if (busy || imagesBusyRef.current || !isPublicManagedArtwork(item)) return;
     setDraft({ ...item }); resetFiles(); setNotice(null); setError(null);
   };
   const create = () => {
@@ -63,6 +69,9 @@ export default function AdminArtworkManager({ onArtworksChanged }: { onArtworksC
     event.preventDefault();
     if (busy || imagesBusyRef.current) return;
     setError(null); setNotice(null);
+    if (!isPublicManagedArtwork(draft) || allItems.some((item) => item.id === draft.id && !isPublicManagedArtwork(item))) {
+      setError("Questo contenuto è privato. Modificalo nel Portfolio."); return;
+    }
     if (!draft.title.trim()) { setError("Enter a title."); return; }
     if (!Number.isInteger(draft.year) || draft.year < 1 || draft.year > 9999) { setError("Enter a valid year."); return; }
     if (draft.kind === "model" && !draft.model_id) { setError("Select a model from the 3D library."); return; }
@@ -92,8 +101,8 @@ export default function AdminArtworkManager({ onArtworksChanged }: { onArtworksC
   };
 
   const remove = async (item: ArtworkItem) => {
-    if (busy || imagesBusyRef.current) return;
-    if (!window.confirm(`Delete “${item.title}” from Artworks, Fashion and Jewelry and Featured In?`)) return;
+    if (busy || imagesBusyRef.current || !isPublicManagedArtwork(item) || allItems.some((current) => current.id === item.id && !isPublicManagedArtwork(current))) return;
+    if (!window.confirm(`Delete “${item.title}” from Artworks and Featured In?`)) return;
     setBusy(true); setError(null); setNotice(null);
     try {
       await deleteArtworkItem(item.id);
@@ -127,7 +136,7 @@ export default function AdminArtworkManager({ onArtworksChanged }: { onArtworksC
 
   return (
     <section className="admin-artworks" aria-label="Artworks manager">
-      <header className="admin-artworks-heading"><div><h2>ARTWORKS / FASHION AND JEWELRY / FEATURED IN</h2><p>Immagini, video e modelli. Seleziona Fashion and Jewelry per la sezione moda e gioielli o Featured In per articoli e apparizioni esterne. Gli altri contenuti restano in Artworks.</p></div><button type="button" onClick={create} disabled={locked}>+ NUOVO CONTENUTO</button></header>
+      <header className="admin-artworks-heading"><div><h2>ARTWORKS / FEATURED IN</h2><p>Immagini, video e modelli pubblici. Per moda, gioielli e altre sezioni private, usa <a href="/admin?section=portfolio">Gestisci Portfolio privato</a>.</p></div><button type="button" onClick={create} disabled={locked}>+ NUOVO CONTENUTO</button></header>
       {loading && <p className="admin-artworks-message" role="status">Loading artworks...</p>}
       {(loadError || error) && <p className="admin-artworks-message is-error" role="alert">{error || loadError}</p>}
       {notice && <p className="admin-artworks-message" role="status">{notice}</p>}
@@ -135,7 +144,7 @@ export default function AdminArtworkManager({ onArtworksChanged }: { onArtworksC
         {items.map((item, index) => <article key={item.id} className={`admin-artwork-list-item${item.id === draft.id ? " is-selected" : ""}`}>
           <button type="button" className="admin-artwork-select" onClick={() => edit(item)} disabled={locked} aria-pressed={item.id === draft.id}>
             {(item.kind === "image" ? item.media_url : item.poster_url) ? <img src={(item.kind === "image" ? item.media_url : item.poster_url)!} alt="" loading="lazy" /> : <span className="admin-artwork-format">{item.kind === "model" ? "3D" : "VIDEO"}</span>}
-            <span>{item.title}</span><small>{item.year} · {item.is_published ? "PUBLISHED" : "DRAFT"}{item.is_jewelry ? " · FASHION AND JEWELRY" : ""}{item.is_featured_in ? " · FEATURED IN" : ""}</small>
+            <span>{item.title}</span><small>{item.year} · {item.is_published ? "PUBLISHED" : "DRAFT"}{item.is_featured_in ? " · FEATURED IN" : ""}</small>
           </button>
           <div className="admin-artwork-order"><button type="button" aria-label={`Move ${item.title} earlier`} onClick={() => void move(index, -1)} disabled={locked || index === 0}>←</button><button type="button" aria-label={`Move ${item.title} later`} onClick={() => void move(index, 1)} disabled={locked || index === items.length - 1}>→</button><button type="button" onClick={() => void remove(item)} disabled={locked} aria-label={`Delete ${item.title}`}>DELETE</button></div>
         </article>)}
@@ -151,10 +160,10 @@ export default function AdminArtworkManager({ onArtworksChanged }: { onArtworksC
             {draft.kind === "image" ? <div className="admin-artwork-wide"><ArtworkImageFields value={draft} onChange={(patch) => setDraft((current) => ({ ...current, ...patch }))} disabled={busy} onBusyChange={handleImagesBusy} /></div> : draft.kind === "model" ? <label className="admin-artwork-wide">Model from the 3D library<select value={draft.model_id || ""} onChange={(event) => setDraft({ ...draft, model_id: event.target.value || null })} required><option value="">Select a model</option>{models.map((model) => <option key={model.id} value={model.id}>{model.name}{model.is_published ? "" : " (draft)"}</option>)}</select>{modelError && <small className="is-error">{modelError}</small>}{selectedModel && !selectedModel.is_published && <small>Publish this model in the 3D library before publishing its artwork.</small>}</label> : <label className="admin-artwork-wide">Video upload<input key={`media-${formVersion}`} type="file" accept=".mp4,.webm,.mov,video/mp4,video/webm,video/quicktime" onChange={(event) => setMediaFile(event.target.files?.[0] ?? null)} /><small>{mediaFile ? mediaFile.name : draft.media_url ? "Current media saved. Choose a file to replace it." : "Up to 50 MB."}</small></label>}
             {draft.kind !== "image" && <label className="admin-artwork-wide">{draft.kind === "video" ? "Video still preview (required)" : "Poster image (optional)"}<input key={`poster-${formVersion}`} type="file" accept=".png,.jpg,.jpeg,.webp,.avif,.gif,image/*" onChange={(event) => setPosterFile(event.target.files?.[0] ?? null)} /><small>{posterFile ? posterFile.name : draft.poster_url ? "Preview saved." : draft.kind === "model" ? "The catalogue animates the actual model when it is visible." : "The video starts only after opening the work."}</small>{draft.poster_url && <button type="button" onClick={() => { setDraft({ ...draft, poster_url: null }); setPosterFile(null); setFormVersion((value) => value + 1); }}>REMOVE PREVIEW</button>}</label>}
             <label className="admin-artwork-wide">Description<textarea value={draft.description} onChange={(event) => setDraft({ ...draft, description: event.target.value })} rows={3} /></label>
-            <label className="admin-artwork-wide">Link articolo esterno<input type="url" value={draft.external_url || ""} onChange={(event) => setDraft({ ...draft, external_url: event.target.value })} placeholder="https://…" /><small>Il link si apre in una nuova scheda. Facoltativo per Artworks e Fashion and Jewelry.</small></label>
+            <label className="admin-artwork-wide">Link articolo esterno<input type="url" value={draft.external_url || ""} onChange={(event) => setDraft({ ...draft, external_url: event.target.value })} placeholder="https://…" /><small>Il link si apre in una nuova scheda. Facoltativo per Artworks e Featured In.</small></label>
             <label>Order<input type="number" value={draft.sort_order} onChange={(event) => setDraft({ ...draft, sort_order: event.target.valueAsNumber || 0 })} /></label>
           </div>
-          <div className="admin-artwork-flags"><label><input type="checkbox" checked={Boolean(draft.is_jewelry)} onChange={(event) => setDraft({ ...draft, is_jewelry: event.target.checked })} />Fashion and Jewelry</label><label><input type="checkbox" checked={Boolean(draft.is_featured_in)} onChange={(event) => setDraft({ ...draft, is_featured_in: event.target.checked })} />Featured In</label><label><input type="checkbox" checked={draft.is_published} onChange={(event) => setDraft({ ...draft, is_published: event.target.checked })} />Published</label></div>
+          <div className="admin-artwork-flags"><label><input type="checkbox" checked={Boolean(draft.is_featured_in)} onChange={(event) => setDraft({ ...draft, is_featured_in: event.target.checked })} />Featured In</label><label><input type="checkbox" checked={draft.is_published} onChange={(event) => setDraft({ ...draft, is_published: event.target.checked })} />Published</label></div>
           <div className="admin-artwork-actions"><button type="submit" className="admin-artwork-save">{imagesBusy ? "CARICAMENTO IMMAGINI…" : busy ? "SAVING..." : "SAVE WORK"}</button><button type="button" onClick={() => { const original = items.find((item) => item.id === draft.id); setDraft(original ? { ...original } : emptyArtwork(draft.sort_order)); resetFiles(); setNotice(null); setError(null); }}>ANNULLA MODIFICHE</button>{draft.id && <button type="button" onClick={() => void remove(draft)}>DELETE WORK</button>}</div>
         </fieldset>
       </form>

@@ -1,7 +1,7 @@
 import { useCallback, useEffect, useLayoutEffect, useRef, useState, type CSSProperties } from "react";
 import { useNavigate } from "react-router-dom";
 import { AnimatePresence, motion, useReducedMotion } from "framer-motion";
-import { PortfolioPassword, usePortfolioHold, usePortfolioAccess, portfolioSpring } from "@/components/portfolio/PortfolioAccess";
+import { PortfolioPassword, PortfolioHoldText, usePortfolioHold, usePortfolioAccess, portfolioSpring } from "@/components/portfolio/PortfolioAccess";
 import LoadingLogo from "@/components/LoadingLogo";
 import SiteEditControl, { useInlineSiteEditing } from "@/components/SiteEditControl";
 import { usePublishedFeaturedAvailability, useSiteContent } from "@/hooks/useSiteContent";
@@ -16,7 +16,7 @@ import "@/styles/private-portfolio.css";
 
 const destinations: Record<MenuKey, string> = {
   bio: "/bio", sketches: "/notebooks", artworks: "/artworks", horlogerie: "/horlogerie",
-  jewelry: "/fashionandjewelry", fashion: "/fashion", models: "/models", featured: "/featured-in", navigate: "/navigate",
+  jewelry: "/private", fashion: "/private", models: "/models", featured: "/featured-in", navigate: "/navigate",
 };
 
 export default function PortfolioHome({ autoAccess = false }: { autoAccess?: boolean } = {}) {
@@ -120,8 +120,8 @@ export default function PortfolioHome({ autoAccess = false }: { autoAccess?: boo
       <nav ref={menu} aria-label="Studier Zimmer" className="portfolio-menu" data-selected-menu={selectedMenu ?? undefined} style={{ fontFamily: settings.menu_font_family, fontSize: `${settings.menu_font_size}px`, letterSpacing: `${settings.menu_letter_spacing}px` }}>
         {items.map((item, index) => (
           <motion.div layout="position" transition={{ layout: reduced ? { duration: 0 } : portfolioSpring }} key={item.id} data-menu-entry={item.id} data-blossom className="portfolio-menu-piece blossom" style={{ animationDelay: `${index * 60}ms` }}>
-            {editing ? <input className={`inline-menu-title ${item.id === "navigate" ? "is-ocean-title" : ""}`} aria-label={`Titolo ${item.id}`} value={item.label} onChange={(event) => update({ menu_items: draft.menu_items.map((entry) => entry.id === item.id ? { ...entry, label: event.target.value } : entry) })} /> : <button type="button" className={`portfolio-menu-item ${item.id === "navigate" ? "is-ocean-title" : ""} ${item.id === "bio" ? "private-portfolio-hold" : ""}`} {...(item.id === "bio" ? portfolioHoldHandlers : {})} onClick={() => { if (item.id !== "bio" || shouldOpen()) openSection(item.id); }}>
-              <span className="private-hold-anchor" data-portfolio-hold-trigger={item.id === "bio" ? "" : undefined}>{item.image_url ? <img src={item.image_url} alt={item.label} className="portfolio-title-image private-hold-leaf" /> : item.id === "navigate" ? <em className="private-hold-leaf private-hold-text">{item.label}</em> : <span className="private-hold-leaf private-hold-text">{item.label}</span>}</span>
+            {editing ? <input className={`inline-menu-title ${item.id === "navigate" ? "is-ocean-title" : ""}`} aria-label={`Titolo ${item.id}`} value={item.label} onChange={(event) => update({ menu_items: draft.menu_items.map((entry) => entry.id === item.id ? { ...entry, label: event.target.value } : entry) })} /> : <button type="button" aria-label={item.label} className={`portfolio-menu-item ${item.id === "navigate" ? "is-ocean-title" : ""} ${item.id === "bio" ? "private-portfolio-hold" : ""}`} {...(item.id === "bio" ? portfolioHoldHandlers : {})} onClick={() => { if (item.id !== "bio" || shouldOpen()) openSection(item.id); }}>
+              <span className="private-hold-anchor" aria-hidden="true" data-portfolio-hold-trigger={item.id === "bio" ? "" : undefined}>{item.image_url ? <img src={item.image_url} alt={item.label} className="portfolio-title-image private-hold-leaf" /> : item.id === "navigate" ? <em><PortfolioHoldText text={item.label}/></em> : <PortfolioHoldText text={item.label}/>}</span>
             </button>}
             {editing && <label className="inline-title-upload">{item.image_url ? "sostituisci PNG · solo menu" : "titolo PNG · solo menu"}<input aria-label={`Immagine titolo ${item.id}`} type="file" accept="image/png,image/webp,image/jpeg" onChange={async (event) => {
               const file = event.target.files?.[0]; if (!file) return;

@@ -41,7 +41,7 @@ function fixture() {
   const runtime = { jsx: (type, props) => ({ type, props }), jsxs: (type, props) => ({ type, props }) };
   const api = {};
   vm.runInNewContext(ts.transpileModule(`${source}\nexport const __physics = { stepPortfolioScatter, stepPortfolioReturn, stepPortfolioInertia, samplePortfolioQuake };`, { compilerOptions: { target: ts.ScriptTarget.ES2020, module: ts.ModuleKind.CommonJS, jsx: ts.JsxEmit.ReactJSX } }).outputText, {
-    exports: api, window, document,
+    exports: api, window, document, Math: Object.assign(Object.create(Math), { random: (() => { let index=0; return () => ((index++ % 4) + .5) / 4; })() }),
     require(name) {
       if (name === "react") return react;
       if (name === "react/jsx-runtime") return runtime;
@@ -163,7 +163,7 @@ for (const duration of [80, 249, 250, 500, 2500]) {
   runFrames(f, 290); assert.equal(f.charge, .25, "visual energy uses the real remaining two seconds of the hold");
   const firstInk = f.surface.style.getPropertyValue("--portfolio-hold-ink");
   const firstDistance = Math.hypot(...pointOf(f.leaves[1]));
-  runFrames(f, 500); assert.equal(f.charge, .5); assert.notEqual(f.surface.style.getPropertyValue("--portfolio-hold-ink"), firstInk);
+  runFrames(f, 500); assert.equal(f.charge, .5); assert.equal(f.surface.style.getPropertyValue("--portfolio-hold-ink"), firstInk);assert.equal(firstInk,"rgb(150 150 150)","scattered text uses neutral gray against the darkening gradient");
   assert.ok(Math.hypot(...pointOf(f.leaves[1])) > firstDistance, "scatter energy increases as the hold charges");
   assert.notEqual(transformOf(f.leaves[0]), "", "BIO's inner leaf keeps microquaking throughout the hold");
   assert.ok(Math.hypot(...pointOf(f.leaves[0]))<6,"BIO never joins the scatter: only its inner leaf microquakes around the stationary touch anchor");
@@ -266,6 +266,15 @@ for (const action of ["blur", "visibilitychange"]) {
   f.unmount();
 }
 {
+  const f=holdFixture();f.api.onPointerDown(f.pointer());runFrames(f,3500);
+  const directions=new Set();
+  for(const leaf of f.leaves.slice(1)){
+    const [x,y]=pointOf(leaf);assert.ok(x===0||y===0,"scatter and microquake keep each letter on a single orthogonal axis, never a diagonal");
+    if(x!==0)directions.add(x>0?"right":"left");if(y!==0)directions.add(y>0?"down":"up");
+  }
+  assert.deepEqual([...directions].sort(),["down","left","right","up"],"per-hold randomized cardinal paths can send letters independently in all four directions");f.unmount();
+}
+{
   const f = fixture(), { stepPortfolioScatter: scatter, stepPortfolioReturn: spring } = f.api.__physics;
   const body = { index: 0, x: 99, y: -59, vx: 1, vy: -1, angle: 1.4, spin: 0 };
   const bounds = { left: -100, right: 100, top: -60, bottom: 60 };
@@ -301,6 +310,11 @@ for (const action of ["blur", "visibilitychange"]) {
 }
 
 const walk = (tree) => { const nodes = []; const visit = (node) => { if (!node || typeof node !== "object") return; if (Array.isArray(node)) { node.forEach(visit); return; } nodes.push(node); visit(node.props?.children); }; visit(tree); return nodes; };
+{
+  const f=fixture(),tree=f.api.PortfolioHoldText({text:"BIO EIN ERKER"}),elements=walk(tree),words=elements.filter(node=>node.props?.className==="private-hold-word"),letters=elements.filter(node=>node.props?.className==="private-hold-leaf private-hold-text");
+  assert.equal(words.length,3);assert.equal(letters.length,11);assert.equal(letters.map(node=>node.props.children).join(""),"BIOEINERKER");
+  assert.ok(words.every(word=>!word.props.className.includes("private-hold-leaf")),"stable word groups do not nest animated parent transforms around the independent letter leaves");f.unmount();
+}
 function dialogFixture(exitWork = null) {
   const f = fixture(); let open = true, closes = 0, exits = 0, tree;
   const previous = f.element(), form = f.element(), input = f.element();
@@ -331,7 +345,7 @@ function dialogFixture(exitWork = null) {
   assert.equal(f.get((node) => node.type === "button"), undefined, "password dialog has no visible Enter/arrow button; the one password input retains native implicit Enter submission");
   assert.equal(f.get((node) => node.type === "input").props.type, "password");
   assert.equal(f.get((node) => node.type === "input").props.required, true);
-  assert.equal(f.get((node) => node.props?.role === "presentation").props.style.color, "#123456", "body portal preserves the site's configured typography and colour");
+  assert.equal(f.get((node) => node.props?.role === "presentation").props.style.color, "#969696", "password text is gray, independently of saved menu ink");
   f.password("wrong"); const pending = f.submitPassword(); f.render();
   await f.submitPassword(); assert.equal(f.requests.length, 1, "pending ref rejects duplicate submissions before another React commit");
   const tab = event({ key: "Tab" }); f.window.fire("keydown", tab); assert.equal(tab.prevented, true); assert.equal(f.document.activeElement, f.form, "busy dialog with all fields disabled still traps Tab");
@@ -459,9 +473,11 @@ for (const action of ["settle", "reopen", "unmount"]) {
   assert.match(homeSource, /\{\s*shouldOpen,\s*chargeSurface,\s*returnHome,\s*startAutomatically,\s*\.\.\.portfolioHoldHandlers\s*\}/, "visual/ref/restoration/automatic API is excluded from DOM handler spreading");
   assert.match(homeSource, /<main ref=\{chargeSurface\}/);
   assert.match(homeSource, /className="private-hold-pigments" aria-hidden="true"/);
-  assert.match(homeSource, /<span className="private-hold-anchor" data-portfolio-hold-trigger=\{item.id === "bio" \? "" : undefined\}>\{item.image_url \? <img[^>]+className="portfolio-title-image private-hold-leaf"[^>]*\/> : item.id === "navigate" \? <em className="private-hold-leaf private-hold-text">/, "BIO is marked stationary; PNG artwork elsewhere moves without receiving the text recolour class");
+  assert.match(homeSource, /<span className="private-hold-anchor" aria-hidden="true" data-portfolio-hold-trigger=\{item.id === "bio" \? "" : undefined\}>\{item.image_url \? <img[^>]+className="portfolio-title-image private-hold-leaf"[^>]*\/> : item.id === "navigate" \? <em><PortfolioHoldText/, "BIO hit anchor stays stationary; text gets letter leaves while alpha PNG drawings stay intact");
+  assert.match(homeSource,/type="button" aria-label=\{item.label\} className=\{\x60portfolio-menu-item/,"each menu button exposes its intact title rather than individual spoken letters");
   const css = fs.readFileSync(new URL("../src/styles/private-portfolio.css", import.meta.url), "utf8");
-  assert.match(css, /\.private-hold-pigments\s*\{[^}]*pointer-events:\s*none;[^}]*background:[^}]*background-blend-mode:\s*multiply;[^}]*mix-blend-mode:\s*multiply;/s, "CMYK-inspired layers blend as muted printing pigments, with no hit testing");
+  assert.match(css, /\.private-hold-pigments\s*\{[^}]*pointer-events:\s*none;[^}]*background:\s*linear-gradient\(145deg,[^}]*rgb\(0 0 0 \/ calc\(var\(--portfolio-hold-charge, 0\) \* var\(--portfolio-hold-charge, 0\) \* 1\.04\)\)/s,"neutral gradient continuously darkens to opaque black by the end, with no hit testing");
+  assert.match(css,/\.private-hold-word\s*\{[^}]*white-space:\s*pre;/,"word wrapping remains stable while individual letters scatter");
   assert.match(css, /@media \(prefers-reduced-motion:\s*reduce\)\s*\{\s*\.private-hold-leaf\s*\{\s*transform:\s*none !important;/);
   assert.match(css, /\.portfolio-home \.portfolio-menu-item:focus, \.portfolio-home \.portfolio-menu-item:focus-visible\s*\{\s*outline:\s*none;\s*box-shadow:\s*none;\s*text-decoration:\s*none;/, "BIO activation leaves no grey focus line/shadow/underline");
   assert.match(css, /\.private-password-form input[^}]+user-select:\s*text;/);
@@ -515,4 +531,4 @@ for(const blocked of [{autoAccess:false},{unlocked:true},{editing:true},{menu:{c
 {
   const f=automaticHomeFixture();f.setReduced(true);f.render();f.run();f.frame();runFrames(f,4000);assert.equal(f.opened,1,"automatic path retains4s access with reduced motion");assert.ok(f.leaves.every(leaf=>transformOf(leaf)===""));f.unmount();
 }
-console.log("PASS: manual/automatic BIO4s/delay2s, splash/menu-ready one-shot StrictMode/hidden/input guards, continuous quake/scatter+800ms decay, current-pose return/Home reveal/reverse exit, stale/focus/reduced-motion cleanup, no network/DB.");
+console.log("PASS: word-wrapped independent letters/random cardinal quake+scatter, gray text/password/black gradient, manual+auto BIO4s/delay2s,800ms decay/current-pose return, Home/consent/StrictMode/stale/focus/reduced-motion safety, no network/DB.");

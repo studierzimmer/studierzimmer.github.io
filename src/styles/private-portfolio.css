@@ -1,16 +1,13 @@
 .private-portfolio-hold { touch-action: manipulation; -webkit-touch-callout: none; user-select: none; -webkit-user-select: none; -webkit-tap-highlight-color: transparent; }
-/* Soft overlapping printing inks: the hold's real elapsed time controls their
-   density. No menu layout / route / blossom transform is animated here. */
-.private-hold-pigments { position: fixed; inset: 0; z-index: -1; pointer-events: none; filter: blur(26px); background:
-  radial-gradient(ellipse at 18% 29%, rgb(72 133 146 / calc(var(--portfolio-hold-charge, 0) * .46)) 0%, rgb(72 133 146 / calc(var(--portfolio-hold-charge, 0) * .23)) 28%, transparent 64%),
-  radial-gradient(ellipse at 76% 32%, rgb(159 83 117 / calc(var(--portfolio-hold-charge, 0) * .4)) 0%, rgb(159 83 117 / calc(var(--portfolio-hold-charge, 0) * .18)) 33%, transparent 69%),
-  radial-gradient(ellipse at 50% 83%, rgb(189 163 75 / calc(var(--portfolio-hold-charge, 0) * .46)) 0%, rgb(189 163 75 / calc(var(--portfolio-hold-charge, 0) * .21)) 34%, transparent 71%),
-  radial-gradient(ellipse at 67% 67%, rgb(49 56 52 / calc(var(--portfolio-hold-charge, 0) * .19)) 0%, transparent 63%);
-  background-blend-mode: multiply; mix-blend-mode: multiply; }
+/* Elapsed hold energy smoothly turns the whole neutral gradient black. */
+.private-hold-pigments { position: fixed; inset: 0; z-index: -1; pointer-events: none; background: linear-gradient(145deg,
+  rgb(0 0 0 / calc(var(--portfolio-hold-charge, 0) * var(--portfolio-hold-charge, 0) * 1.04)),
+  rgb(0 0 0 / calc(var(--portfolio-hold-charge, 0) * 1.04))); }
 .private-hold-anchor { display: block; position: relative; pointer-events: none; user-select: none; -webkit-user-select: none; }
+.private-hold-word { display: inline-block; white-space: pre; }
 .private-hold-leaf { display: inline-block; transform-origin: center; pointer-events: none; }
 img.private-hold-leaf { display: block; }
-.private-hold-text { color: color-mix(in srgb, var(--portfolio-hold-base-ink, currentColor) calc(100% - var(--portfolio-hold-charge, 0) * 90%), var(--portfolio-hold-ink, currentColor)); }
+.private-hold-text { color: var(--portfolio-hold-ink, var(--portfolio-hold-base-ink, currentColor)); }
 [data-portfolio-holding] .private-hold-leaf, [data-portfolio-returning] .private-hold-leaf { will-change: transform; }
 .portfolio-home .portfolio-menu-item:focus, .portfolio-home .portfolio-menu-item:focus-visible { outline: none; box-shadow: none; text-decoration: none; }
 @media (prefers-reduced-motion: reduce) { .private-hold-leaf { transform: none !important; will-change: auto !important; } }
@@ -25,6 +22,7 @@ img.private-hold-leaf { display: block; }
 .private-password-form p { margin: 0; font-size: 14px; overflow-wrap: anywhere; }
 .private-portfolio-page { position: fixed; inset: 0; z-index: 30; overflow: hidden; isolation: isolate; background: #fff; color: #171717; touch-action: none; }
 .private-book-panel, .private-grid-panel, .private-grid-page { position: absolute; inset: 0; will-change: transform; }
+.private-section-panel { position: absolute; inset: 0; will-change: transform; }
 .private-book-panel { display: grid; place-items: center; }
 .private-portfolio-page button { color: inherit; background: transparent; border: 0; border-radius: 0; font: inherit; }
 .private-portfolio-page button:focus-visible, .private-editor button:focus-visible, .private-password-form button:focus-visible { outline: 1px solid currentColor; outline-offset: 3px; }
@@ -63,6 +61,15 @@ img.private-hold-leaf { display: block; }
 .private-admin label, .private-demo-admin label { display: flex; flex-wrap: wrap; align-items: center; gap: 10px; min-width: 0; }
 .private-admin h3, .private-demo-admin h3 { margin: 0; font-size: 18px; font-weight: 400; }
 .private-editor button:disabled, .private-admin button:disabled { color: #888; }
+.private-admin-section-manager { padding-block: 22px; border-block: 1px solid #e3e3e3; }
+.private-admin-sections { display: flex; gap: 8px; overflow-x: auto; list-style: none; margin: 0; padding: 0 0 8px; }
+.private-admin-sections li { flex: 0 0 150px; }
+.private-admin-sections button { width: 100%; min-height: 64px; display: grid; gap: 8px; text-align: left; }
+.private-admin-sections button[aria-pressed=true] { outline: 1px solid #777; outline-offset: -1px; }
+.private-admin-sections small { font-size: 11px; color: #666; }
+.private-admin-preview-grid { display: grid; grid-template-columns: repeat(auto-fill,minmax(82px,1fr)); gap: 8px; }
+.private-admin-preview-grid > div { height: 100px; display: grid; place-items: center; background: #f5f5f5; }
+.private-admin-preview-grid img { width: 100%; height: 100%; max-height: 100px; object-fit: contain; }
 @media (max-width: 899px) { .private-grid { grid-template-columns: repeat(3, minmax(0, 1fr)); grid-template-rows: repeat(4, minmax(0, 1fr)); } }
 @media (max-width: 599px) { .private-grid { width: calc(100vw - 40px); grid-template-columns: repeat(2, minmax(0, 1fr)); grid-template-rows: repeat(6, minmax(0, 1fr)); gap: 10px 20px; } .private-detail { gap: 14px; } }
 @media (max-height: 500px) { .private-grid { top: 76px; bottom: 60px; row-gap: 6px; } }

@@ -19,20 +19,25 @@ class Events {
 const manifest = () => ({ book: { title: "Private notebook", format: "square", pages: ["book/0", "book/1"] }, projects: Array.from({ length: 15 }, (_, i) => ({ id: `p${i}`, title: `Project ${i}`, description: `Description ${i}`, images: [`cover/${i}`, `original/${i}`] })) });
 const ast = ts.createSourceFile("PrivatePortfolio.tsx", source, ts.ScriptTarget.Latest, true, ts.ScriptKind.TSX);
 const component = ast.statements.find((node) => ts.isFunctionDeclaration(node) && node.name?.text === "PrivatePortfolio");
-const helperNames = ["pageCount", "pageProjects", "bookInteractionOpen", "mediaFrame", "newPool", "GridPane"];
+const helperNames = ["pageCount", "pageProjects", "bookInteractionOpen", "mediaFrame", "newPool", "GridPane", "sectionNotebooks", "sectionProjects", "updateSectionProject", "SectionPane", "BookLifetime"];
 const helperCode = ast.statements.filter((node) => ts.isFunctionDeclaration(node) && helperNames.includes(node.name?.text)).map((node) => node.getText(ast)).join("\n");
 const compile = (code) => ts.transpileModule(code, { compilerOptions: { target: ts.ScriptTarget.ES2020, module: ts.ModuleKind.CommonJS, jsx: ts.JsxEmit.ReactJSX } }).outputText;
+const serviceTree = ts.createSourceFile("repository.ts", fs.readFileSync(new URL("../src/services/privatePortfolioRepository.ts", import.meta.url), "utf8"), ts.ScriptTarget.Latest, true);
+const sectionService = {};
+vm.runInNewContext(compile(serviceTree.statements.filter((node) => ts.isFunctionDeclaration(node) && ["getPortfolioSections", "withPortfolioSections", "getPortfolioNotebooks", "toViewerBook"].includes(node.name?.text)).map((node) => node.getText(serviceTree)).join("\n")), { exports: sectionService, EMPTY_PORTFOLIO: { book: { title: "Portfolio", format: "square", pages: [] } } });
+const pureDeck = {};
+vm.runInNewContext(compile(fs.readFileSync(new URL("../src/components/books/bookDeckState.ts", import.meta.url), "utf8")), { exports: pureDeck });
 function callback(name, bindings) {
   const statement = component.body.statements.find((node) => ts.isVariableStatement(node) && node.declarationList.declarations.some((declaration) => declaration.name.getText(ast) === name));
   assert.ok(statement, `production callback ${name}`);
   const api = {};
-  vm.runInNewContext(compile(`${statement.getText(ast)}\nexports.value=${name};`), { exports: api, useCallback: (fn) => fn, ...bindings });
+  vm.runInNewContext(compile(`${statement.getText(ast)}\nexports.value=${name};`), { exports: api, useCallback: (fn) => fn, routeLeaving: { current: false }, ...bindings });
   return api.value;
 }
 const events = new Events(), document = Object.assign(new Events(), { blocked: false, querySelector() { return this.blocked ? {} : null; } });
 const window = Object.assign(events, { innerWidth: 1200, innerHeight: 900 });
 const helpers = {};
-vm.runInNewContext(compile(`${helperCode}\nexports.value={${helperNames.join(",")}};`), { exports: helpers, window, document, PER_PAGE: 12, AbortController,
+vm.runInNewContext(compile(`${helperCode}\nexports.value={${helperNames.join(",")}};`), { exports: helpers, window, document, PER_PAGE: 12, AbortController, getPortfolioSections: sectionService.getPortfolioSections, withPortfolioSections: sectionService.withPortfolioSections,
   require: () => ({ jsx: (type, props) => ({ type, props }), jsxs: (type, props) => ({ type, props }) }),
   clipBookPageRect: (page, clips) => { const r = clips.reduce((r, c) => ({ left: Math.max(r.left, c.left), right: Math.min(r.right, c.right), top: Math.max(r.top, c.top), bottom: Math.min(r.bottom, c.bottom) }), page); return r.right > r.left && r.bottom > r.top ? r : null; },
   bookDeckHit: (point, pages) => pages.some((r) => point.x >= r.left && point.x <= r.right && point.y >= r.top && point.y <= r.bottom) ? "page" : "outside",
@@ -70,26 +75,32 @@ function mediaFixture() {
   await assert.rejects(pending, /Accesso annullato/); assert.deepEqual(f.releases, [0]); assert.equal(f.snapshots.length, 0, "late downloads cannot expose revoked images");
 }
 
-function navigationFixture(mode = "book", page = 0) {
+function navigationFixture(mode = "book", page = 0, index = mode === "book" ? 0 : 1) {
   const pool = { current: h.newPool() }, phase = { current: "idle" }, alive = { current: true }, selectedRef = { current: null };
-  const requests = [], movements = [], updates = [], position = { value: mode === "book" ? 0 : 1, set(value) { this.value = value; } }, pageProgress = { set(value) { this.value = value; } };
-  const bindings = { manifest: manifest(), mode, page, count: 2, pool, phase, alive, selectedRef, position, pageProgress, suppressClick: { current: 0 }, analyticsOwner: { current: false }, initialBookTracked: { current: false }, trackPrivate: (action) => updates.push(["analytics", action]),
+  const requests = [], movements = [], updates = [], position = { value: index, set(value) { this.value = value; } }, pageProgress = { set(value) { this.value = value; } };
+  const value = manifest(), sections = [...sectionService.getPortfolioSections(value), { id: "jewelry", title: "jewelry", kind: "grid", projects: value.projects.map((project) => ({ ...project, id: `j-${project.id}`, images: project.images.map((path) => `jewelry/${path}`), year: 2020 })) }];
+  const memories = new Map(), memory = (epoch, id) => { if (!memories.has(id)) memories.set(id, { epoch, selectedId: "portfolio-default", pages: Object.create(null), gridPage: 0 }); return memories.get(id); };
+  const bindings = { manifest: { ...value, sections }, sections, sectionIndex: index, sessionEpoch: 1, mode, page, projects: h.sectionProjects(sections[index]), count: 2, pool, phase, alive, selectedRef, position, pageProgress, suppressClick: { current: 0 }, trackPrivate: (action) => updates.push(["analytics", action]),
+    AbortController, sequence: { current: 0 }, notebookAbort: { current: null }, activeSectionId: { current: sections[index].id }, notebookMemory: { current: memory(1, sections[index].id) }, pageMemory: { current: memory(1, sections[index].id).pages }, selectedNotebook: { current: "portfolio-default" }, previousPage: { current: page },
+    sectionBooksRef: { current: new Map() }, readyBooks: { current: new Set() }, waitNotebookReadyRef: { current: () => Promise.resolve(true) }, flushSync: (run) => run(), getPrivateNotebookMemory: memory,
+    sectionProjects: h.sectionProjects, pageCount: h.pageCount, bookDeckEntry: pureDeck.bookDeckEntry, toViewerBook: sectionService.toViewerBook, prepareBookDeckPages: () => Promise.resolve(),
+    setSectionBooks(update) { bindings.sectionBooksRef.current = update(bindings.sectionBooksRef.current); }, setSelectedNotebookId: (id) => updates.push(["selected", id]), setViewer: (view) => updates.push(["viewer", view]), setReadyNotebookBookId() {}, setNotebookStage() {}, setAutoOpenBookId() {}, setNotebookListOpen: (open) => updates.push(["list", open]),
     bookInteractionOpen: () => false, errorMessage: (e) => e.message, pageProjects: h.pageProjects,
     ensureMedia(paths) { const result = defer(); requests.push({ paths, result }); return result.promise; },
     move(value, target) { const result = defer(); movements.push({ value, target, result }); return result.promise; },
-    setMoving: (value) => updates.push(["moving", value]), setTargetMode: (value) => updates.push(["target", value]), setMode: (value) => updates.push(["mode", value]), setPage: (value) => updates.push(["page", value]), setError: (value) => updates.push(["error", value]),
+    setMoving: (value) => updates.push(["moving", value]), setTargetSectionIndex: (value) => updates.push(["target", value]), setSectionIndex: (value) => updates.push(["section", value]), setPage: (value) => updates.push(["page", value]), setError: (value) => updates.push(["error", value]),
   };
   return { ...bindings, requests, movements, updates, show: callback("show", bindings), nextPage: callback("nextPage", bindings) };
 }
 {
-  const f = navigationFixture(), pending = f.show("grid");
+  const f = navigationFixture(), pending = f.show(1);
   assert.equal(f.phase.current, "mode"); assert.equal(f.requests.length, 1); assert.equal(f.requests[0].paths.length, 12);
   assert.equal(f.movements.length, 0, "outgoing notebook remains until visible covers are ready");
   f.requests[0].result.resolve({}); await flush(); assert.equal(f.movements[0].target, 1);
-  f.movements[0].result.resolve(true); await pending; assert.ok(f.updates.some(([key, value]) => key === "mode" && value === "grid")); assert.equal(f.phase.current, "idle");
+  f.movements[0].result.resolve(true); await pending; assert.ok(f.updates.some(([key, value]) => key === "section" && value === 1)); assert.equal(f.phase.current, "idle");
 }
 {
-  const f = navigationFixture(), pending = f.show("grid");
+  const f = navigationFixture(), pending = f.show(1);
   f.pool.current = h.newPool(); f.requests[0].result.resolve({}); await pending;
   assert.equal(f.movements.length, 0, "access/context replacement cannot resume a stale transition");
 }
@@ -101,11 +112,13 @@ function navigationFixture(mode = "book", page = 0) {
   f.movements[0].result.resolve(true); await pending; assert.ok(f.updates.some(([key, value]) => key === "page" && value === 1));
 }
 {
-  const position = { value: .25 }, useTransform = (value, transform) => ({ get: () => transform(value.value) });
-  const book = callback("bookY", { position, useTransform }), grid = callback("gridY", { position, useTransform });
-  assert.equal(book.get(), "-25%"); assert.equal(grid.get(), "75%", "projects enter from below, following an upward finger");
-  window.innerHeight = 390; window.innerWidth = 844; assert.equal(book.get(), "-25%"); assert.equal(grid.get(), "75%", "orientation cannot alter normalized pose");
-  position.value = .75; assert.equal(book.get(), "-75%"); assert.equal(grid.get(), "25%", "downward return to the book is exactly mirrored");
+  const position = { value: .25 }, api = {}, refs = [], effects = [];
+  const declaration = ast.statements.find((node) => ts.isFunctionDeclaration(node) && node.name?.text === "SectionPane");
+  vm.runInNewContext(compile(`${declaration.getText(ast)}\nexports.value=SectionPane;`), { exports: api, useRef: () => { const ref = { current: { inert: false } }; refs.push(ref); return ref; }, useLayoutEffect: (run) => effects.push(run), useTransform: (value, transform) => ({ get: () => transform(value.value) }), motion: { div: "motion.div" }, require: () => ({ jsx: (type, props) => ({ type, props }) }) });
+  const panes = [0, 1, 2, 3].map((index) => api.value({ index, active: index === 0, locked: false, progress: position, children: index })); effects.forEach((run) => run());
+  assert.deepEqual(panes.map((pane) => pane.props.style.y.get()), ["-25%", "75%", "175%", "275%"]); assert.equal(refs[0].current.inert, false); assert.equal(refs[1].current.inert, true);
+  window.innerHeight = 390; window.innerWidth = 844; position.value = 1.75;
+  assert.deepEqual(panes.map((pane) => pane.props.style.y.get()), ["-175%", "-75%", "25%", "125%"], "any ordered section count follows one normalized full-screen slide across orientation changes");
 }
 // Promotion must update real inert state even when Framer's ref callback is not
 // re-fired. The incoming keyed pane is already at its endpoint before reset.
@@ -143,9 +156,9 @@ function navigationFixture(mode = "book", page = 0) {
   const f = mediaFixture(), pending = f.ensure(["original/0"]); f.alive.current = false; f.finish(0); await assert.rejects(pending, /Accesso annullato/); assert.deepEqual(f.releases, [0]); assert.equal(f.snapshots.length, 0);
 }
 assert.match(source, /if \(!PORTFOLIO_ENABLED \|\| !unlocked\) return;/, "locked access does not begin a manifest read");
-assert.match(source, /getPortfolioNotebooks\(next\)/); assert.match(source, /ensureMedia\(chosen\?\.pages \?\? \[\]\)/); assert.doesNotMatch(source, /ensureMedia\([^\n]*flatMap/);
+assert.match(source, /getPortfolioSections\(next\)/); assert.match(source, /ensureMedia\(chosen\?\.pages \?\? pageProjects/); assert.doesNotMatch(source, /ensureMedia\([^\n]*flatMap/);
 assert.match(source, /toViewerBook\(next, assets, chosen\)/); assert.doesNotMatch(source, /const\s+viewer\s*=\s*useMemo/, "the rendered original-page snapshot is never rebuilt from transient URL/gesture state");
-assert.match(source, /onBookPageChange=\{handleBookPageChange\}/); assert.match(source, /bookDeckEntry\(pageMemory.current, selectedNotebookId, viewer.pages.length\).page/);
+assert.match(source, /onBookPageChange=\{handleBookPageChange\}/); assert.match(source, /bookDeckEntry\(memory.pages, selected, snapshot.pages.length\).page/);
 assert.match(source, /bookPanel.current.inert = mode !== "book" \|\| moving \|\| !!selectedId/);
 assert.match(source, /if \(!detailOpen \|\| !dialog.current \|\| editing\) return/); assert.match(source, /<ProjectModal onClose=/);
 assert.match(source, /if \(savingRef.current \|\| !isPortfolioEditor\(isAdmin\)\) return/);
@@ -156,7 +169,7 @@ function productionEffect(owner, tree, marker, bindings) {
   const statement = owner.body.statements.find((node) => ts.isExpressionStatement(node) && ts.isCallExpression(node.expression) && node.expression.expression.getText(tree) === "useEffect" && node.getText(tree).includes(marker));
   assert.ok(statement, `production effect ${marker}`);
   let cleanup;
-  vm.runInNewContext(compile(statement.getText(tree)), { useEffect: (run) => { cleanup = run(); }, ...bindings });
+  vm.runInNewContext(compile(statement.getText(tree)), { useEffect: (run) => { cleanup = run(); }, routeLeaving: { current: false }, ...bindings });
   return () => cleanup?.();
 }
 const pointerEvent = (extra = {}) => ({ type: "pointermove", pointerId: 3, pointerType: "mouse", isPrimary: true, button: 0, clientX: 100, clientY: 400, cancelable: true, target: { closest: () => null }, preventDefault() { this.prevented = true; }, stopPropagation() { this.stopped = true; }, stopImmediatePropagation() { this.immediate = true; }, ...extra });
@@ -164,15 +177,15 @@ class ClaimEvent {
   constructor(type, options = {}) { this.type = type; Object.assign(this, options); this.defaultPrevented = false; }
   preventDefault() { if (this.cancelable) this.defaultPrevented = true; }
 }
-function gestureFixture(mode = "book", page = 0) {
+function gestureFixture(mode = "book", page = 0, index = mode === "book" ? 0 : 1) {
   const window = new Events(), document = Object.assign(new Events(), { hidden: false }), timers = new Map(), claims = [], actions = [];
   let timer = 0, blocked = false, veto = false;
   window.setTimeout = (run) => { timers.set(++timer, run); return timer; }; window.clearTimeout = (id) => timers.delete(id);
   window.dispatchEvent = (event) => { claims.push(event); if (veto) event.preventDefault(); return !event.defaultPrevented; };
   const motion = (value) => ({ value, set(next) { this.value = next; } });
-  const bindings = { window, document, CustomEvent: ClaimEvent, mode, page, count: 2, viewer: { book: { id: "private-book" } }, loading: false, notebookListOpen: false, excludedTarget: "excluded", editing: false,
+  const bindings = { window, document, CustomEvent: ClaimEvent, mode, sectionIndex: index, sections: [{ kind: "notebook" }, { kind: "grid" }, { kind: "grid" }], page, count: 2, viewer: { book: { id: "private-book" } }, loading: false, notebookListOpen: false, excludedTarget: "excluded", editing: false,
     gesture: { current: null }, nativeBlock: { current: null }, nativeReleaseTimer: { current: null }, phase: { current: "idle" }, selectedRef: { current: null }, alive: { current: true }, animation: { current: null }, deckRef: { current: { reset: () => { actions.push(["deck-reset"]); return Promise.resolve(true); } } }, closeNotebookList: () => actions.push(["close-list"]),
-    currentSize: { current: { w: 1200, h: 900 } }, position: motion(mode === "book" ? 0 : 1), pageProgress: motion(0), suppressClick: { current: 0 },
+    currentSize: { current: { w: 1200, h: 900 } }, position: motion(index), pageProgress: motion(0), suppressClick: { current: 0 },
     bookInteractionOpen: () => blocked, setMoving: (value) => actions.push(["moving", value]), setDetailOpen: (value) => actions.push(["detail", value]),
     show: (value) => actions.push(["show", value]), nextPage: (value) => actions.push(["page", value]), move: (value, target) => { actions.push(["settle", target]); value.set(target); return Promise.resolve(true); },
   };
@@ -195,7 +208,7 @@ function gestureFixture(mode = "book", page = 0) {
   const move = f.fire("pointermove", { clientY: 370 }); assert.equal(move.immediate, true); assert.equal(f.phase.current, "drag"); assert.ok(f.position.value > 0);
   assert.equal(owner.held, 3, "only the confirmed portfolio drag captures the contact");
   assert.equal(f.claims[0].detail.bookId, "private-book"); assert.equal(f.claims[0].detail.pointerId, 3);
-  f.fire("pointerup", { clientY: 250 }); assert.equal(owner.held, null); assert.ok(f.actions.some(([key, value]) => key === "show" && value === "grid"), "upward notebook/background drag opens projects");
+  f.fire("pointerup", { clientY: 250 }); assert.equal(owner.held, null); assert.ok(f.actions.some(([key, value]) => key === "show" && value === 1), "upward notebook/background drag opens projects");
   assert.ok(f.nativeBlock.current, "pointerup does not expose its later compatibility mouseup");
   assert.equal(f.fire("mousemove").immediate, true); f.fire("mouseup"); assert.equal(f.nativeBlock.current, null); assert.equal(f.timers.size, 0); f.cleanup();
 }
@@ -213,7 +226,7 @@ function gestureFixture(mode = "book", page = 0) {
 }
 {
   const f = gestureFixture("grid"); f.start(pointerEvent()); f.fire("pointermove", { clientY: 500 }); assert.ok(f.position.value < 1);
-  f.fire("pointerup", { clientY: 550 }); assert.ok(f.actions.some(([key, value]) => key === "show" && value === "book"), "downward projects/background drag returns to notebook"); f.cleanup();
+  f.fire("pointerup", { clientY: 550 }); assert.ok(f.actions.some(([key, value]) => key === "show" && value === 0), "downward projects/background drag returns to notebook"); f.cleanup();
 }
 for (const [page, dx, expected] of [[0, -200, 1], [1, 200, -1]]) {
   const f = gestureFixture("grid", page); f.start(pointerEvent()); f.fire("pointermove", { clientX: 100 + dx });
@@ -232,11 +245,11 @@ for (const reason of ["blur", "hidden", "unmount"]) {
 }
 {
   const f = gestureFixture(), cleanup = productionEffect(component, ast, "const key =", f);
-  const down = f.fire("keydown", { key: "ArrowDown" }); assert.equal(down.prevented, true); assert.ok(f.actions.some(([key, value]) => key === "show" && value === "grid"));
+  const down = f.fire("keydown", { key: "ArrowDown" }); assert.equal(down.prevented, true); assert.ok(f.actions.some(([key, value]) => key === "show" && value === 1));
   const horizontal = f.fire("keydown", { key: "ArrowRight" }); assert.equal(horizontal.prevented, undefined, "book keyboard page controls are left native"); cleanup(); f.cleanup();
   const grid = gestureFixture("grid"), gridCleanup = productionEffect(component, ast, "const key =", grid);
   grid.fire("keydown", { key: "ArrowUp" }); grid.fire("keydown", { key: "ArrowRight" }); grid.fire("keydown", { key: "ArrowLeft" });
-  assert.ok(grid.actions.some(([key, value]) => key === "show" && value === "book")); assert.ok(grid.actions.some(([key, value]) => key === "page" && value === 1)); assert.ok(grid.actions.some(([key, value]) => key === "page" && value === -1)); gridCleanup(); grid.cleanup();
+  assert.ok(grid.actions.some(([key, value]) => key === "show" && value === 0)); assert.ok(grid.actions.some(([key, value]) => key === "page" && value === 1)); assert.ok(grid.actions.some(([key, value]) => key === "page" && value === -1)); gridCleanup(); grid.cleanup();
 }
 for (const [page, delta] of [[0, -1], [1, 1]]) {
   const f = navigationFixture("grid", page), pending = f.nextPage(delta);
@@ -295,6 +308,7 @@ function notebookFixture() {
   const updates = [], requests = [], manifestValue = { ...manifest(), notebooks: [{ id: "one", title: "First private", format: "square", pages: ["private/one"] }, { id: "two", title: "Second private", format: "a4_long_edge", pages: ["private/two-0", "private/two-1"] }] };
   const timers = new Map(), preparations = []; let nextTimer = 0, incoming = null;
   const bindings = { manifest: manifestValue, ...notebookApi.value, phase: { current: "idle" }, selectedNotebook: { current: "one" }, notebookRequest: { current: 0 }, pool: { current: h.newPool() }, alive: { current: true }, errorMessage: (error) => error.message,
+    loading: false, sectionIndex: 0, activeSectionId: { current: "portfolio-notebooks" }, getPortfolioSections: sectionService.getPortfolioSections, sectionNotebooks: h.sectionNotebooks, readyBooks: { current: new Set() },
     AbortController, pageMemory: { current: Object.create(null) }, notebookMemory: { current: sessionApi.getPrivateNotebookMemory(++fixtureEpoch) }, bookDeckEntry: deckApi.bookDeckEntry, activeViewer: { current: null }, deckRef: { current: null }, notebookAbort: { current: null }, notebookLoadingId: { current: null }, notebookReady: { current: null }, pendingNotebook: { current: null }, selectNotebookRef: { current: null },
     notebookChoices: manifestValue.notebooks.map((notebook) => ({ notebook, book: notebookApi.value.toViewerBook(manifestValue, {}, notebook).book })), flushSync: (run) => run(),
     window: { setTimeout(run) { timers.set(++nextTimer, run); return nextTimer; }, clearTimeout(id) { timers.delete(id); } },
@@ -302,6 +316,7 @@ function notebookFixture() {
     setIncomingNotebook(value) { incoming = value; updates.push(["incoming", value]); }, setAutoOpenBookId: (value) => updates.push(["auto-open", value]),
     setReadyNotebookBookId: (value) => updates.push(["ready-book", value]), trackPrivate: (action) => updates.push(["analytics", action]),
     setNotebookStage: (value) => updates.push(["stage", value]),
+    setSectionBooks(update) { updates.push(["section-books", update(new Map())]); },
     setNotebookListOpen: (value) => updates.push(["list", value]), setNotebookBusy: (value) => updates.push(["busy", value]), setNotebookError: (value) => updates.push(["error", value]), setMoving: (value) => updates.push(["moving", value]),
     setSelectedNotebookId: (value) => updates.push(["selected", value]), setViewer(value) { bindings.activeViewer.current = value; updates.push(["viewer", value]); }, ensureMedia(paths) { const result = defer(); requests.push({ paths: [...paths], result }); return result.promise; },
   };
@@ -396,7 +411,7 @@ assert.doesNotMatch(css, /private-book-top-clearance|private-notebook-picker|pri
     observe(node) { this.nodes.push(node); } unobserve() {} disconnect() { this.disconnected = true; }
   }
   const scroll = { querySelectorAll: () => rows };
-  const cleanup = productionEffect(component, ast, "const queued:", { manifest: value, notebookListOpen: true, notebookScroll: { current: scroll }, getPortfolioNotebooks: notebookApi.value.getPortfolioNotebooks, IntersectionObserver: Observer,
+  const cleanup = productionEffect(component, ast, "const queued:", { manifest: value, sectionIndex: 0, notebookListOpen: true, notebookScroll: { current: scroll }, getPortfolioSections: sectionService.getPortfolioSections, sectionNotebooks: h.sectionNotebooks, IntersectionObserver: Observer,
     ensureMedia(paths) { const result = defer(); requests.push({ paths: [...paths], result }); return result.promise; },
   });
   assert.equal(observer.options.root, scroll); observer.run(rows.map((target) => ({ target, isIntersecting: true })));
@@ -406,7 +421,7 @@ assert.doesNotMatch(css, /private-book-top-clearance|private-notebook-picker|pri
   cleanup(); requests[1].result.resolve({}); requests[2].result.resolve({}); await flush();
   assert.equal(requests.length, 3, "closing the list disconnects observation and discards queued preview downloads"); assert.equal(observer.disconnected, true);
 }
-assert.match(source, /<BookDeckViewport ref=\{deckRef\}/); assert.match(source, /<BookDeckViewer\s+book=\{view.book\} pages=\{view.pages\}/);
+assert.match(source, /<BookDeckViewport ref=\{active \? deckRef : undefined\}/); assert.match(source, /<BookDeckViewer\s+book=\{view.book\} pages=\{view.pages\}/);
 assert.doesNotMatch(source, /listPublishedBooks|listBookPages|data-analytics-|<FoldingBookViewer/, "private notebook UI does not fetch public books, emit public analytics or fork the viewer");
 assert.match(source, /className="private-detail-close"[^\n]*>progetti<\/button>/, "the existing project-detail back action stays unchanged");
 {
@@ -417,7 +432,7 @@ assert.match(source, /className="private-detail-close"[^\n]*>progetti<\/button>/
   const reloaded = {};
   vm.runInNewContext(compile(fs.readFileSync(new URL("../src/components/portfolio/privateNotebookSession.ts", import.meta.url), "utf8")), { exports: reloaded });
   assert.equal(reloaded.getPrivateNotebookMemory(8000).selectedId, "portfolio-default", "a refreshed module restores no private navigation metadata");
-  assert.deepEqual(Object.keys(locked).sort(), ["epoch", "pages", "selectedId"], "retained memory contains no capabilities, original URLs or notebook content");
+  assert.deepEqual(Object.keys(locked).sort(), ["epoch", "gridPage", "pages", "selectedId"], "retained section memory contains no capabilities, original URLs or notebook content");
 }
 {
   const f = notebookFixture(); f.activeViewer.current = f.toViewerBook(f.manifest, {}, f.manifest.notebooks[0]);
@@ -429,11 +444,11 @@ assert.match(source, /className="private-detail-close"[^\n]*>progetti<\/button>/
   context.readyNotebookBookId = f.activeViewer.current.book.id; assert.equal(vm.runInContext(gate, context), true, "onReady changes a real prop dependency and arms the finite shared opening hint");
 }
 {
-  const options = [], actions = [], bindings = { unlocked: true, manifest: manifest(), loading: false, mode: "book", viewer: { book: { id: "private-id-not-sent" }, pages: [{}] }, readyNotebookBookId: "private-id-not-sent", notebookStage: "is-visible", isAdmin: false, editor: false, authLoading: false,
+  const options = [], actions = [], bindings = { unlocked: true, manifest: manifest(), loading: false, mode: "book", sectionIndex: 0, viewer: { book: { id: "private-id-not-sent" }, pages: [{}] }, readyNotebookBookId: "private-id-not-sent", notebookStage: "is-visible", isAdmin: false, editor: false, authLoading: false,
     usePrivatePortfolioAnalytics(value) { options.push(value); return (action) => actions.push(action); },
   };
   const track = callback("trackPrivate", bindings); track("project_open");
-  assert.deepEqual(actions, ["project_open"]); assert.deepEqual(Object.keys(options[0]).sort(), ["bookReady", "loaded", "mode", "ownerOrAuthPending", "unlocked"], "the consent-aware hook receives booleans/mode, never private content identifiers");
+  assert.deepEqual(actions, ["project_open"]); assert.deepEqual(Object.keys(options[0]).sort(), ["bookReady", "loaded", "mode", "ownerOrAuthPending", "unlocked", "viewRevision"], "the consent-aware hook receives booleans/mode/local position, never private content identifiers");
   assert.equal(options[0].loaded, true); assert.equal(options[0].bookReady, true); assert.equal(options[0].ownerOrAuthPending, false);
   callback("trackPrivate", { ...bindings, loading: true }); assert.equal(options.at(-1).loaded, false);
   callback("trackPrivate", { ...bindings, manifest: null }); assert.equal(options.at(-1).loaded, false);
@@ -464,9 +479,177 @@ assert.match(source, /useState\(\(\) => sessionMemory.selectedId\)/);
     ts.forEachChild(node, visit);
   }; visit(ast); assert.ok(completed);
   class PageElement { constructor(id) { this.id = id; this.classList = { contains: (name) => name === "public-book-stage" }; } closest() { return { dataset: { bookDeckId: this.id } }; } }
-  const context = vm.createContext({ Element: PageElement, activeViewer: { current: bindings.viewer }, setNotebookStage: (value) => stages.push(value) });
+  const context = vm.createContext({ Element: PageElement, active: true, activeViewer: { current: bindings.viewer }, setNotebookStage: (value) => stages.push(value) });
   vm.runInContext(compile(`globalThis.completed=${completed};`), context);
   const before = stages.length; context.completed({ animationName: "public-book-blossom", target: new PageElement("incoming-other") }); assert.equal(stages.length, before);
   context.completed({ animationName: "public-book-blossom", target: new PageElement("active-private") }); assert.equal(stages.at(-1), "is-visible", "only active shared book animation completion promotes the initial stage");
 }
-console.log("Private portfolio UI PASS: identical shared notebook UI with private-only data, readiness/promotion/session memory, private-safe generic telemetry, native/vertical/grid gestures, bounded previews/mobile scroll/Escape, media and modal contracts.");
+{
+  const f = navigationFixture("grid", 0, 1), pending = f.show(2);
+  assert.ok(f.requests[0].paths.every((path) => path.startsWith("jewelry/")), "second→third navigation prepares only jewelry's private covers");
+  f.requests[0].result.resolve({}); await flush(); assert.equal(f.movements[0].target, 2);
+  f.movements[0].result.resolve(true); await pending; assert.equal(f.activeSectionId.current, "jewelry"); assert.ok(f.updates.some(([key, value]) => key === "section" && value === 2));
+  const up = gestureFixture("grid", 0, 1); up.start(pointerEvent()); up.fire("pointermove", { clientY: 280 }); up.fire("pointerup", { clientY: 240 });
+  assert.ok(up.actions.some(([key, value]) => key === "show" && value === 2), "upward second-section/background drag reaches the third section"); up.cleanup();
+  const down = gestureFixture("grid", 0, 2); down.start(pointerEvent()); down.fire("pointermove", { clientY: 520 }); down.fire("pointerup", { clientY: 560 });
+  assert.ok(down.actions.some(([key, value]) => key === "show" && value === 1), "downward jewelry/background drag returns to the preceding grid"); down.cleanup();
+}
+{
+  const f = navigationFixture("grid", 0, 2);
+  f.sections.push({ id: "second-notebooks", title: "More notebooks", kind: "notebook", notebooks: [{ id: "private-fourth", title: "Fourth section", format: "square", pages: ["fourth/0", "fourth/1"] }] });
+  const pending = f.show(3); assert.deepEqual([...f.requests[0].paths], ["fourth/0", "fourth/1"]);
+  f.requests[0].result.resolve({ "fourth/0": "blob:fourth-0", "fourth/1": "blob:fourth-1" }); await flush();
+  assert.equal(f.movements[0].target, 3); const prepared = f.sectionBooksRef.current.get("second-notebooks"); assert.equal(prepared.pages[0].public_url, "blob:fourth-0");
+  f.movements[0].result.resolve(true); await pending;
+  assert.equal(f.activeSectionId.current, "second-notebooks"); assert.equal(f.selectedNotebook.current, "private-fourth"); assert.equal(f.updates.find(([key]) => key === "viewer")[1], prepared, "arbitrary notebook sections promote the same decoded/private-ready snapshot");
+  assert.ok(!f.updates.some(([key]) => key === "error"), "successful section promotion completes every state handoff without a swallowed error");
+}
+{
+  const f = navigationFixture("grid", 0, 2), notebook = { id: "correct-book", title: "Same title", format: "square", pages: ["shared/0", "shared/1"] };
+  f.sections.push({ id: "same-media-books", title: "Other notebooks", kind: "notebook", notebooks: [notebook] });
+  const wrongBook = sectionService.toViewerBook(f.manifest, { "shared/0": "blob:old" }, { ...notebook, id: "previous-book" });
+  f.sectionBooksRef.current.set("same-media-books", wrongBook); f.readyBooks.current.add(wrongBook.book.id);
+  const pending = f.show(3); f.requests[0].result.resolve({ "shared/0": "blob:shared-0", "shared/1": "blob:shared-1" }); await flush();
+  const prepared = f.sectionBooksRef.current.get("same-media-books"); assert.notEqual(prepared.book.id, wrongBook.book.id, "equal titles/media never reuse another notebook's native identity or page memory");
+  f.movements[0].result.resolve(true); await pending; assert.equal(f.selectedNotebook.current, notebook.id); assert.ok(!f.updates.some(([key]) => key === "error"));
+}
+{
+  const f = navigationFixture("grid", 0, 2);
+  f.sections.push({ id: "unready-notebooks", title: "Unready", kind: "notebook", notebooks: [{ id: "unready-book", title: "Unready", format: "square", pages: ["unready/0"] }] });
+  f.phase.current = "drag"; f.position.set(2.4); f.waitNotebookReadyRef.current = () => Promise.resolve(false);
+  const pending = f.show(3); f.requests[0].result.resolve({ "unready/0": "blob:unready" }); await pending;
+  assert.equal(f.movements.length, 0); assert.equal(f.position.value, 2, "native-ready timeout restores the current section after a partially completed drag");
+  assert.equal(f.activeSectionId.current, "jewelry"); assert.equal(f.phase.current, "idle"); assert.ok(f.updates.some(([key, value]) => key === "error" && /preparando/.test(value)));
+}
+for (const [mode, index, request] of [["book", 0, -1], ["grid", 2, 99]]) {
+  const f = navigationFixture(mode, 0, index), pending = f.show(request);
+  assert.equal(f.requests.length, 0); assert.equal(f.movements[0].target, index, "first/last section overscroll springs to the same section without loading unrelated data"); f.movements[0].result.resolve(true); await pending; assert.equal(f.phase.current, "idle");
+}
+{
+  const original = manifest(), sections = [...sectionService.getPortfolioSections(original), { id: "jewelry", title: "jewelry", kind: "grid", projects: [{ id: "private-jewel", title: "Jewel", description: "Original", year: 2017, images: ["private/jewel"] }] }];
+  const value = sectionService.withPortfolioSections(original, sections), before = JSON.stringify(value);
+  const changed = h.updateSectionProject(value, "jewelry", { ...sections[2].projects[0], description: "Edited" });
+  assert.equal(changed.sections[2].projects[0].description, "Edited"); assert.equal(changed.sections[2].projects[0].year, 2017);
+  assert.deepEqual(changed.sections.slice(0, 2), value.sections.slice(0, 2)); assert.deepEqual(changed.projects, value.projects); assert.deepEqual(changed.book, value.book); assert.deepEqual(changed.notebooks, value.notebooks);
+  assert.equal(JSON.stringify(value), before, "editing a project changes only its owning grid section and preserves original/year/legacy aliases"); assert.throws(() => h.updateSectionProject(value, "portfolio-notebooks", sections[2].projects[0]), /non è più disponibile/);
+  const a = sessionApi.getPrivateNotebookMemory(9900, "grid-a"), b = sessionApi.getPrivateNotebookMemory(9900, "jewelry"); a.gridPage = 2; b.gridPage = 1;
+  assert.equal(sessionApi.getPrivateNotebookMemory(9900, "grid-a").gridPage, 2); assert.equal(sessionApi.getPrivateNotebookMemory(9900, "jewelry").gridPage, 1, "horizontal grid pages are isolated per section and restored independently");
+}
+// Render the actual component across state updates and effect cleanup, rather
+// than calling its callbacks in isolation. This mirrors the real empty initial
+// notebook -> empty projects -> populated jewelry document on localhost.
+function renderedPortfolioFixture() {
+  const value = sectionService.withPortfolioSections(manifest(), [
+    { id: "portfolio-notebooks", title: "Notebooks", kind: "notebook", notebooks: [] },
+    { id: "portfolio-projects", title: "Progetti", kind: "grid", projects: [] },
+    { id: "jewelry", title: "jewelry", kind: "grid", projects: Array.from({ length: 19 }, (_, i) => ({ id: `jewel-${i}`, title: `Jewel ${i}`, description: "", images: [`jewelry/${i}`] })) },
+  ]);
+  const window = Object.assign(new Events(), { innerWidth: 1200, innerHeight: 900 }), document = Object.assign(new Events(), { hidden: false, querySelector: () => null }), slots = [], timers = new Map(), requests = [];
+  let cursor = 0, pending = [], dirty = true, tree, mounted = true, timer = 0;
+  const equal = (a, b) => a && b && a.length === b.length && a.every((value, index) => Object.is(value, b[index]));
+  const useRef = (initial) => { const index = cursor++; if (!slots[index]) slots[index] = { current: initial }; return slots[index]; };
+  const useState = (initial) => {
+    const index = cursor++;
+    if (!slots[index]) { const slot = { value: typeof initial === "function" ? initial() : initial }; slot.set = (next) => { const value = typeof next === "function" ? next(slot.value) : next; if (!Object.is(value, slot.value)) { slot.value = value; dirty = true; } }; slots[index] = slot; }
+    return [slots[index].value, slots[index].set];
+  };
+  const useMemo = (run, deps) => { const index = cursor++; if (!slots[index] || !equal(slots[index].deps, deps)) slots[index] = { value: run(), deps }; return slots[index].value; };
+  const useEffect = (run, deps) => { const index = cursor++; if (!slots[index] || !equal(slots[index].deps, deps)) pending.push({ index, run, deps }); };
+  const useMotionValue = (initial) => { const ref = useRef(null); if (!ref.current) ref.current = { value: initial, get() { return this.value; }, set(value) { this.value = value; } }; return ref.current; };
+  const react = { useRef, useState, useMemo, useCallback: (fn, deps) => useMemo(() => fn, deps), useEffect, useLayoutEffect: useEffect };
+  const jsx = { jsx: (type, props) => ({ type, props }), jsxs: (type, props) => ({ type, props }), Fragment: "Fragment" }, noop = () => {};
+  window.setTimeout = (run) => { timers.set(++timer, run); return timer; }; window.clearTimeout = (id) => timers.delete(id); window.dispatchEvent = () => true;
+  const memory = new Map(), getMemory = (epoch, id) => { if (!memory.has(id)) memory.set(id, { epoch, selectedId: "portfolio-default", pages: Object.create(null), gridPage: 0 }); return memory.get(id); };
+  const api = {}, modules = {
+    react, "react/jsx-runtime": jsx,
+    "framer-motion": { useMotionValue, useReducedMotion: () => true, useTransform: noop, animate: noop, motion: { div: "motion.div", article: "motion.article" }, AnimatePresence: "AnimatePresence" },
+    "react-dom": { flushSync: (run) => run() }, "react-router-dom": { useNavigate: () => noop, Navigate: "Navigate" },
+    "@/components/SiteEditControl": { useInlineSiteEditing: () => ({ isAdmin: false, authLoading: false }) },
+    "@/components/portfolio/PortfolioAccess": { usePortfolioAccess: () => true, portfolioSpring: {} },
+    "@/components/portfolio/privateNotebookSession": { getPrivateNotebookMemory: getMemory },
+    "@/hooks/usePrivatePortfolioAnalytics": { default: () => noop },
+    "@/components/books/bookDeckState": pureDeck,
+    "@/components/books/prepareBookDeck": { prepareBookDeckPages: async () => {} },
+    "@/components/books/PublicBookLibrary": { libraryStyles: "" },
+    "@/components/admin/PrivatePortfolioManager": { PortfolioProjectEditor: "PortfolioProjectEditor", ProjectModal: "ProjectModal" },
+    "@/services/privatePortfolioRepository": { ...sectionService, getPortfolioSessionEpoch: () => 1, isPortfolioEditor: () => false, PORTFOLIO_ENABLED: true, PORTFOLIO_CHANGE: "portfolio-change", readPortfolio: async () => value,
+      resolvePortfolioMedia: async (paths) => { requests.push([...paths]); return { urls: Object.fromEntries(paths.map((path) => [path, `blob:${path}`])), release: noop }; }, savePortfolio: async () => { throw Error("No writes permitted in this fixture"); } },
+  };
+  vm.runInNewContext(compile(source), { exports: api, require: (id) => modules[id] ?? { default: id }, window, document, AbortController, DOMException, CustomEvent: ClaimEvent });
+  const owner = { setPointerCapture: noop, hasPointerCapture: () => false, releasePointerCapture: noop };
+  const contentNodes = [];
+  const render = () => {
+    cursor = 0; pending = []; dirty = false; tree = api.default();
+    const content = nodes(tree, "div").find((node) => node.props.className === "private-route-content"); assert.ok(content?.props["data-blossom"]); assert.ok(Object.hasOwn(content.props, "data-private-route-content")); contentNodes.push(content.type);
+    if (tree.props.ref) tree.props.ref.current = owner;
+    pending.forEach(({ index, run, deps }) => { slots[index]?.cleanup?.(); slots[index] = { deps, cleanup: run() }; });
+  };
+  const settle = async () => { for (let i = 0; i < 50; i++) { if (dirty && mounted) render(); await Promise.resolve(); } assert.equal(dirty, false, "actual component settles without an effect/update loop"); };
+  const activeSection = () => {
+    let active;
+    const walk = (node) => { if (Array.isArray(node)) node.forEach(walk); else if (node?.props) { if (node.type?.name === "SectionPane" && node.props.active) active = node.props.index; walk(node.props.children); } };
+    walk(tree); return active;
+  };
+  const beginDrag = async (direction) => {
+    tree.props.onPointerDownCapture(pointerEvent({ type: "pointerdown", currentTarget: owner }));
+    window.fire("pointermove", pointerEvent({ clientY: direction === "up" ? 280 : 520 }));
+    await settle(); // React commits setMoving(true) while the pointer is held.
+  };
+  const finishDrag = async (direction) => {
+    window.fire("pointerup", pointerEvent({ type: "pointerup", clientY: direction === "up" ? 240 : 560 }));
+    await settle();
+  };
+  const drag = async (direction) => { await beginDrag(direction); await finishDrag(direction); };
+  const prepareExit = () => { const preparation = []; window.fire("portfolio:before-exit", new ClaimEvent("portfolio:before-exit", { detail: { pathname: "/portfolio", waitUntil: (promise) => preparation.push(promise) } })); return Promise.all(preparation); };
+  return { settle, drag, beginDrag, finishDrag, prepareExit, cancelExit: () => window.fire("portfolio:before-exit-cancel"), activeSection, requests, contentNodes, cleanup() { mounted = false; slots.forEach((slot) => slot?.cleanup?.()); } };
+}
+{
+  const f = renderedPortfolioFixture(); await f.settle(); assert.equal(f.activeSection(), 0);
+  for (const [direction, expected] of [["up", 1], ["up", 2], ["down", 1], ["down", 0], ["up", 1]]) {
+    await f.drag(direction); assert.equal(f.activeSection(), expected, `actual rendered background drag ${direction} promotes section ${expected}, including state/effect cleanup while held`);
+  }
+  assert.ok(f.requests.flat().every((path) => path.startsWith("jewelry/")), "empty earlier sections do not request public or invented notebook media"); assert.ok(f.contentNodes.length > 3, "the same persistent route-content wrapper covers loading, empty and populated section renders"); f.cleanup();
+}
+{
+  const f = renderedPortfolioFixture(); await f.settle(); await f.beginDrag("up");
+  await f.prepareExit(); await f.settle(); await f.finishDrag("up"); assert.equal(f.activeSection(), 0, "route preparation cancels a held drag instead of leaving the active pane inert/offscreen");
+  await f.drag("up"); assert.equal(f.activeSection(), 0, "a leaving Portfolio cannot accept window/pointer navigation while the outro runs");
+  f.cancelExit(); await f.settle(); await f.drag("up"); assert.equal(f.activeSection(), 1, "canceled route navigation restores normal Portfolio gestures"); f.cleanup();
+}
+const routeSource = fs.readFileSync(new URL("../src/components/navigation/RouteChoreography.tsx", import.meta.url), "utf8");
+function privateRouteExitFixture(reduced = false) {
+  const effects = [], animations = [], updates = [], preparation = defer(), displayed = { key: "old", pathname: "/portfolio" }, next = { key: "new", pathname: "/" };
+  const element = (id, parent = null, hidden = false) => ({ id, parentElement: { closest: () => parent }, closest: () => hidden ? {} : null,
+    getBoundingClientRect: () => ({ left: 0, top: 0, bottom: 600, width: 400, height: 600 }),
+    animate(frames, options) { const result = defer(), animation = { id, frames, options, finished: result.promise, finish: result.resolve, canceled: false, cancel() { this.canceled = true; result.resolve(); } }; animations.push(animation); return animation; } });
+  const active = element("active-private-pane"), nestedBook = element("nested-native-book", active), inactive = element("inactive-private-pane", null, true), header = element("header");
+  const stage = { querySelector: () => null, querySelectorAll: (selector) => selector === "[data-section-navigation-exit]" ? [header] : [active, nestedBook, inactive] }, api = {};
+  vm.runInNewContext(compile(routeSource), { exports: api, CustomEvent: ClaimEvent, getComputedStyle: () => ({ transform: "none" }),
+    window: { innerWidth: 1200, innerHeight: 900, matchMedia: () => ({ matches: reduced }), dispatchEvent(event) { if (event.type === "portfolio:before-exit") event.detail.waitUntil(preparation.promise); } },
+    require(id) {
+      if (id === "react") return { useEffect: (run) => effects.push(run), useState: (initial) => [initial === next ? displayed : initial, (value) => updates.push(value)], useRef: (initial) => ({ current: initial === null ? stage : initial }) };
+      if (id === "react/jsx-runtime") return { jsx: (type, props) => ({ type, props }) };
+      if (id === "react-router-dom") return { useLocation: () => next, useNavigate: () => () => {} };
+      if (id === "@/components/SiteEditControl") return { useInlineSiteEditing: () => ({ editing: false, settings: { menu_color: "#171717" } }) };
+      throw Error(id);
+    },
+  });
+  api.default({ children: () => null }); const cleanup = effects[1]();
+  return { animations, updates, preparation, cleanup };
+}
+{
+  const f = privateRouteExitFixture(); assert.equal(f.animations.length, 0); assert.ok(!f.updates.some((value) => value?.pathname === "/"));
+  f.preparation.resolve(); await flush(); assert.deepEqual(f.animations.map((animation) => animation.id).sort(), ["active-private-pane", "header"], "only the active group and header animate; nested native pages are never double-scaled");
+  const content = f.animations.find((animation) => animation.id === "active-private-pane"), header = f.animations.find((animation) => animation.id === "header");
+  assert.equal(content.options.delay, header.options.duration, "the content's elastic outro starts only after the header's outward translation");
+  assert.equal(content.frames.at(-1).scale, "0"); assert.ok(!JSON.stringify(f.animations.map((animation) => animation.frames)).includes("opacity"));
+  header.finish(); await flush(); assert.ok(!f.updates.some((value) => value?.pathname === "/"), "Home stays unmounted while private content is still folding away");
+  content.finish(); await flush(); assert.equal(f.updates.filter((value) => value?.pathname === "/").length, 1, "Home enters only after every actual animation finishes"); f.cleanup();
+}
+{
+  const f = privateRouteExitFixture(); f.preparation.resolve(); await flush(); f.cleanup(); f.animations.forEach((animation) => animation.finish()); await flush();
+  assert.ok(f.animations.every((animation) => animation.canceled)); assert.ok(!f.updates.some((value) => value?.pathname === "/"), "retargeting/unmount cancels the private outro without a late Home promotion");
+  const quiet = privateRouteExitFixture(true); quiet.preparation.resolve(); await flush(); assert.equal(quiet.animations.length, 0); assert.ok(quiet.updates.some((value) => value?.pathname === "/"), "reduced motion performs the same safe handoff immediately"); quiet.cleanup();
+}
+assert.match(source, /title=\{section\?\.title \|\| "Portfolio"\}/); assert.match(source, /viewRevision: sectionIndex/); assert.doesNotMatch(source, /listPublicArtworks|listPublishedArtworks|artworkRepository/, "jewelry is read only from private canonical sections, never public galleries");
+console.log("Private portfolio UI PASS: arbitrary ordered notebook/grid sections, third jewelry up/down, shared native/deck UX, scoped grid/book memory, year-safe section edits/legacy aliases, private-ready snapshot promotion, bounds/cancel/privacy/telemetry contracts.");

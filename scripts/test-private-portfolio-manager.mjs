@@ -8,8 +8,10 @@ const defer = () => { let resolve,reject; const promise=new Promise((yes,no)=>{r
 const flush = async()=>{for(let i=0;i<20;i++)await Promise.resolve();};
 const nodes = (v, type) => Array.isArray(v)?v.flatMap(x=>nodes(x,type)):v?.props?[...(v.type===type?[v]:[]),...nodes(v.props.children,type)]:[];
 const text = v=>Array.isArray(v)?v.map(text).join(" "):v?.props?text(v.props.children):typeof v==="string"?v:"";
+const mockSections=m=>structuredClone(m.sections??[{id:"portfolio-notebooks",title:"Notebook",kind:"notebook",notebooks:m.notebooks??[{id:"portfolio-default",...m.book}]},{id:"portfolio-projects",title:"Progetti",kind:"grid",projects:m.projects}]);
+const mockWithSections=(m,sections)=>{const copy=structuredClone(sections),notebooks=copy.find(section=>section.kind==="notebook")?.notebooks??[],projects=copy.find(section=>section.kind==="grid")?.projects??[],first=notebooks[0]??{title:"Portfolio",format:"a4_long_edge",pages:[]};return {...m,sections:copy,notebooks,projects,book:{title:first.title,format:first.format,pages:[...first.pages]}};};
 function fixture(initialManifest) {
-  const slots=[],effects=[];let cursor=0,admin=false;
+  const slots=[],effects=[];let cursor=0,admin=false,confirmed=true;
   const react={
     useState(initial){const i=cursor++;if(!(i in slots))slots[i]=typeof initial==="function"?initial():initial;return[slots[i],v=>{slots[i]=typeof v==="function"?v(slots[i]):v;}];},
     useRef(initial){const i=cursor++;return slots[i]??={current:initial};},
@@ -18,13 +20,13 @@ function fixture(initialManifest) {
   };
   const requests=[],saves=[],uploads=[],events=new EventTarget(),api={};
   const manifest=initialManifest??{book:{title:"Notebook privato",format:"square",pages:["media/a.jpg"]},projects:[]};
-  const repo={PORTFOLIO_DEMO:true,PORTFOLIO_CHANGE:"portfolio-change",EMPTY_PORTFOLIO:{book:{title:"Portfolio",format:"a4_long_edge",pages:[]},projects:[]},getPortfolioNotebooks:m=>(m.notebooks??[{id:"portfolio-default",...m.book}]).map(book=>({...book,pages:[...book.pages]})),isDemoAdmin:()=>admin,enterDemoAdmin:p=>admin=p==="admin-local",leaveDemoAdmin:()=>{admin=false;},readPortfolio:()=>{const r=defer();requests.push(r);return r.promise;},savePortfolio:async m=>{saves.push(m);},uploadPortfolioImage:async file=>{uploads.push(file);return `media/new-${uploads.length}.jpg`;},changePortfolioPassword:async()=>{}};
+  const repo={PORTFOLIO_DEMO:true,PORTFOLIO_CHANGE:"portfolio-change",EMPTY_PORTFOLIO:{book:{title:"Portfolio",format:"a4_long_edge",pages:[]},projects:[]},getPortfolioSections:mockSections,withPortfolioSections:mockWithSections,isDemoAdmin:()=>admin,enterDemoAdmin:p=>admin=p==="admin-local",leaveDemoAdmin:()=>{admin=false;},readPortfolio:()=>{const r=defer();requests.push(r);return r.promise;},savePortfolio:async m=>{saves.push(m);},uploadPortfolioImage:async file=>{uploads.push(file);return `media/new-${uploads.length}.jpg`;},changePortfolioPassword:async()=>{},resolvePortfolioMedia(){throw new Error("Manager preview must stay in the lazy preview component");}};
   const source=ts.transpileModule(read("src/components/admin/PrivatePortfolioManager.tsx"),{compilerOptions:{target:ts.ScriptTarget.ES2020,module:ts.ModuleKind.CommonJS,jsx:ts.JsxEmit.ReactJSX}}).outputText;
   const jsx=(type,props,key)=>({type,props:props??{},key});
-  vm.runInNewContext(source,{exports:api,require:id=>id==="react"?react:id==="react-dom"?{createPortal:v=>v}:id==="react/jsx-runtime"?{jsx,jsxs:jsx}:id==="react-router-dom"?{useNavigate:()=>()=>{}}:id==="@/services/privatePortfolioRepository"?repo:id.endsWith(".css")?{}:(()=>{throw Error(id);})(),window:events,Event,crypto,console,confirm:()=>true});
+  vm.runInNewContext(source,{exports:api,require:id=>id==="react"?react:id==="react-dom"?{createPortal:v=>v}:id==="react/jsx-runtime"?{jsx,jsxs:jsx}:id==="react-router-dom"?{useNavigate:()=>()=>{}}:id==="@/services/privatePortfolioRepository"?repo:id.endsWith(".css")?{}:(()=>{throw Error(id);})(),window:events,Event,crypto,console,confirm:()=>confirmed});
   const render=()=>{cursor=0;const tree=api.default();for(const e of effects)if(e?.pending){e.cleanup?.();e.pending=false;e.cleanup=e.callback();}return tree;};
   const change=(tree,label,value)=>{const labelNode=nodes(tree,"label").find(n=>text(n).startsWith(label));const input=nodes(labelNode,"input")[0]??nodes(labelNode,"select")[0];assert.ok(input,`field ${label}`);input.props.onChange({target:{value}});};
-  return{api,render,change,requests,saves,uploads,manifest,unmount:()=>effects.forEach(e=>e?.cleanup?.())};
+  return{api,render,change,requests,saves,uploads,manifest,setConfirm:value=>confirmed=value,unmount:()=>effects.forEach(e=>e?.cleanup?.())};
 }
 const plain=value=>JSON.parse(JSON.stringify(value));
 async function openManager(manifest){
@@ -71,6 +73,33 @@ const button=(tree,label)=>{const found=nodes(tree,"button").find(node=>text(nod
   assert.match(text(tree),/300 pagine/);assert.equal(f.uploads.length,0,"oversized page batch is rejected before upload");assert.equal(f.saves.length,0);f.unmount();
 }
 {
+  const originalSections=[
+    {id:"notebooks-a",title:"Original notebooks",kind:"notebook",notebooks:[{id:"book-a",title:"Book A",format:"square",pages:["media/a.jpg"]}]},
+    {id:"grid-a",title:"Projects",kind:"grid",projects:[{id:"project-a",title:"Project A",description:"untouched",images:["media/p.jpg"],year:2024}]},
+    {id:"jewelry",title:"Jewelry",kind:"grid",projects:[{id:"jewel-a",title:"Ring",description:"gold",images:["media/r.jpg"],year:2025},{id:"jewel-b",title:"Chain",description:"silver",images:["media/c.jpg"],year:2026}]},
+    {id:"notebooks-b",title:"Second notebooks",kind:"notebook",notebooks:[{id:"book-b",title:"Book B",format:"a4_long_edge",pages:["media/b.jpg"]}]},
+  ];
+  const manifest=mockWithSections({book:{title:"Old alias",format:"square",pages:[]},projects:[]},originalSections),f=await openManager(manifest);let tree=f.render();
+  assert.equal(f.saves.length,0,"canonical sections read does not autosave or convert legacy content");
+  f.change(tree,"Sezione","notebooks-b");tree=f.render();f.change(tree,"Titolo","Edited B");tree=f.render();button(tree,"salva notebook").props.onClick();await flush();
+  let saved=f.saves.at(-1);assert.deepEqual(plain(saved.sections.slice(0,3)),originalSections.slice(0,3),"editing second notebook section preserves every other section");assert.equal(saved.sections[3].notebooks[0].title,"Edited B");assert.equal(saved.book.title,"Book A");
+  tree=f.render();f.change(tree,"Sezione","jewelry");tree=f.render();button(tree,"Modifica progetto Ring").props.onClick();tree=f.render();
+  const editor=nodes(tree,f.api.PortfolioProjectEditor)[0];assert.ok(editor);await editor.props.onSave({...editor.props.project,title:"Edited ring",year:2027});tree=f.render();
+  saved=f.saves.at(-1);assert.deepEqual(plain(saved.sections[1]),originalSections[1]);assert.equal(saved.sections[2].projects[0].title,"Edited ring");assert.equal(saved.sections[2].projects[0].year,2027);assert.deepEqual(plain(saved.projects),originalSections[1].projects,"editing Jewelry does not overwrite first grid alias");
+  button(tree,"Sposta progetto Chain prima").props.onClick();await flush();tree=f.render();button(tree,"Elimina progetto Chain").props.onClick();await flush();saved=f.saves.at(-1);assert.equal(saved.sections[2].projects.length,1);assert.deepEqual(plain(saved.sections[1]),originalSections[1]);
+  tree=f.render();f.change(tree,"Tipo nuova sezione","grid");tree=f.render();button(tree,"+ aggiungi sezione").props.onClick();tree=f.render();f.change(tree,"Nome sezione","New gallery");tree=f.render();button(tree,"+ aggiungi progetto").props.onClick();tree=f.render();
+  const newEditor=nodes(tree,f.api.PortfolioProjectEditor)[0];await newEditor.props.onSave({...newEditor.props.project,title:"New item",description:"new",images:["media/new.jpg"],year:0});tree=f.render();saved=f.saves.at(-1);const added=saved.sections.at(-1);assert.equal(added.kind,"grid");assert.equal(added.projects[0].year,0);assert.equal(added.title,"New gallery");
+  f.setConfirm(false);button(tree,"elimina sezione").props.onClick();tree=f.render();button(tree,"salva sezioni").props.onClick();await flush();assert.equal(f.saves.at(-1).sections.length,5,"declining confirmation leaves a populated section intact");f.setConfirm(true);
+  for(let i=0;i<4;i++){tree=f.render();button(tree,"Sposta sezione prima").props.onClick();}
+  tree=f.render();button(tree,"salva sezioni").props.onClick();await flush();saved=f.saves.at(-1);assert.equal(saved.sections[0].id,added.id);assert.equal(saved.projects[0].title,"New item","first matching grid alias follows an explicit reorder");
+  tree=f.render();button(tree,"elimina sezione").props.onClick();tree=f.render();button(tree,"salva sezioni").props.onClick();await flush();saved=f.saves.at(-1);assert.equal(saved.sections.length,4);assert.deepEqual(plain(saved.projects),originalSections[1].projects);assert.equal(f.uploads.length,0,"section metadata operations never delete or re-upload assets");
+  assert.deepEqual(manifest.sections,originalSections,"draft section operations never mutate the original backend manifest");f.unmount();
+}
+{
+  const sections=Array.from({length:50},(_,i)=>({id:`s${i}`,title:`Grid ${i}`,kind:"grid",projects:Array.from({length:i===0?300:0},(_,j)=>({id:`p${j}`,title:`P${j}`,description:"",images:["media/p.jpg"]}))}));
+  const f=await openManager(mockWithSections({},sections)),tree=f.render();assert.equal(button(tree,"+ aggiungi sezione").props.disabled,true);assert.equal(button(tree,"+ aggiungi progetto").props.disabled,true,"per-grid project cap is independent of other sections");assert.equal(f.saves.length,0);f.unmount();
+}
+{
   const home=read("src/pages/PortfolioHome.tsx"),app=read("src/App.tsx");
   assert.match(home,/usePortfolioHold\(showPassword, !editing && !unlocked && !passwordBlocking\)/);
   assert.match(home,/unlocked && !editing/);assert.match(home,/layout="position"/);assert.match(home,/data-menu-entry="portfolio"/);
@@ -85,6 +114,33 @@ const button=(tree,label)=>{const found=nodes(tree,"button").find(node=>text(nod
   const source=read("src/App.tsx");
   assert.doesNotMatch(source,/previousPath\.current[\s\S]{0,500}lockPortfolio\(/,"same-document navigation retains the unlocked in-memory session");
   assert.match(source,/addEventListener\("pagehide", forget\)/);assert.match(source,/removeEventListener\("pagehide", forget\)/);
+}
+
+// Actual lazy admin thumbnail helper: only selected references, cancellation
+// and Blob release. This never invokes the repository or a storage API.
+function previewFixture(){
+  const source=read("src/components/admin/PrivatePortfolioManager.tsx"),ast=ts.createSourceFile("PrivatePortfolioManager.tsx",source,ts.ScriptTarget.Latest,true,ts.ScriptKind.TSX),helper=ast.statements.find(node=>ts.isFunctionDeclaration(node)&&node.name?.text==="PortfolioAdminPreviews");assert.ok(helper);
+  let cursor=0;const slots=[],effects=[],requests=[],releases=[],api={};
+  const jsx=(type,props)=>({type,props});
+  vm.runInNewContext(ts.transpileModule(helper.getText(ast)+"\nexports.preview=PortfolioAdminPreviews;",{compilerOptions:{target:ts.ScriptTarget.ES2020,module:ts.ModuleKind.CommonJS,jsx:ts.JsxEmit.ReactJSX}}).outputText,{
+    exports:api,AbortController,
+    useState(initial){const index=cursor++;if(!(index in slots))slots[index]=initial;return[slots[index],value=>slots[index]=value];},
+    useEffect(callback,deps){const index=cursor++,old=effects[index];if(!old||deps.some((value,j)=>value!==old.deps[j]))effects[index]={deps,callback,pending:true,cleanup:old?.cleanup};},
+    resolvePortfolioMedia(paths,admin,signal){assert.equal(admin,true,"preview must use verified admin Storage branch");const result=defer();requests.push({paths:[...paths],signal,result});return result.promise;},
+    require:name=>{assert.equal(name,"react/jsx-runtime");return{jsx,jsxs:jsx};},
+  });
+  return{requests,releases,render(paths){cursor=0;const tree=api.preview({paths});for(const effect of effects)if(effect?.pending){effect.cleanup?.();effect.pending=false;effect.cleanup=effect.callback();}return tree;},finish(index){const request=requests[index];request.result.resolve({urls:Object.fromEntries(request.paths.map(path=>[path,"blob:"+path])),release:()=>releases.push(index)});},unmount(){effects.forEach(effect=>effect?.cleanup?.());}};
+}
+{
+  const f=previewFixture(),paths=Array.from({length:20},(_,i)=>"media/"+i+".jpg");f.render([...paths,paths[0]]);assert.equal(f.requests.length,1);assert.equal(f.requests[0].paths.length,12,"previews deduplicate and cap selected covers instead of loading the private catalogue");
+  f.render([...paths]);assert.equal(f.requests.length,1,"equivalent references reuse the selected thumbnail request");
+  f.render(["media/next.jpg"]);assert.equal(f.requests[0].signal.aborted,true);f.finish(0);await flush();assert.deepEqual(f.releases,[0],"late old-section results release their Blob URLs immediately");
+  f.finish(1);await flush();let tree=f.render(["media/next.jpg"]);assert.equal(nodes(tree,"img")[0].props.src,"blob:media/next.jpg");assert.equal(nodes(tree,"img")[0].props.loading,"lazy");
+  f.unmount();assert.equal(f.requests[1].signal.aborted,true);assert.deepEqual(f.releases,[0,1],"unmount releases selected privileged thumbnail URLs");
+}
+{
+  const f=previewFixture();f.render(["media/late.jpg"]);f.unmount();f.finish(0);await flush();assert.deepEqual(f.releases,[0]);
+  const source=read("src/components/admin/PrivatePortfolioManager.tsx");assert.doesNotMatch(source,/getPublicUrl|createSignedUrl|\.remove\(/,"manager metadata/preview operations never publicize or delete private assets");
 }
 
 // Exercise the actual internal modal helper separately: its portal must block
@@ -139,4 +195,4 @@ function modalFixture(initialInert=false) {
   assert.equal(f.root.inert,true,"cleanup preserves an application root already inert before this modal");
   assert.notEqual(f.focused,f.previous,"removed or still-inert background targets never regain focus");assert.equal(f.listeners,0);
 }
-console.log("PASS: admin/fail-closed reads; private notebook select/add/title/format/pages/upload/reorder/delete/empty/limits with legacy alias/projects preserved; same-document session/pagehide wiring; busy-safe modal focus and isolated launcher (mocked; no network or DB writes).");
+console.log("PASS: fail-closed admin; configurable section kinds/add/select/title/order/confirm-delete/scoped notebook+grid/year/limits with aliases/other content preserved; lazy admin12-cover previews/abort/Blob cleanup; session/modal/launcher safety (no network or DB writes).");

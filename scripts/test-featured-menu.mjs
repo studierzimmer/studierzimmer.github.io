@@ -262,7 +262,7 @@ function homeFixture({ available = false, editing = false, seen = true, featured
 }
 const entries = (tree) => nodes(tree, (node) => node.props?.["data-menu-entry"]);
 const entryIds = (tree) => entries(tree).map((node) => node.props["data-menu-entry"]);
-const normalIds = baseSettings.menu_items.filter((item) => item.id !== "fashion" && item.visible).map((item) => item.id);
+const normalIds = baseSettings.menu_items.filter((item) => item.id !== "fashion" && item.id !== "jewelry" && item.visible).map((item) => item.id);
 for (const available of [false, true]) {
   const fixture = homeFixture({ available }), tree = fixture.render();
   assert.deepEqual(entryIds(tree), normalIds.filter((id) => available || id !== "featured"));

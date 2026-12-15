@@ -11,6 +11,11 @@ import { isPortfolioUnlocked, PORTFOLIO_CHANGE, PORTFOLIO_ENABLED, unlockPortfol
 // eslint-disable-next-line react-refresh/only-export-components -- Shared entrance/layout spring is part of the access API.
 export const portfolioSpring = { type: "spring" as const, stiffness: 190, damping: 19, mass: .9 };
 
+/** Stable word boxes preserve wrapping; only their individual inner letters move. */
+export function PortfolioHoldText({ text }: { text: string }) {
+  return <>{text.split(/(\s+)/).map((word,index)=>/^\s+$/.test(word)?word:<span className="private-hold-word" key={index}>{Array.from(word).map((letter,letterIndex)=><span className="private-hold-leaf private-hold-text" key={letterIndex}>{letter}</span>)}</span>)}</>;
+}
+
 // eslint-disable-next-line react-refresh/only-export-components -- Shared public access hook, kept compatible with the supplied package.
 export function usePortfolioAccess(): boolean {
   const [unlocked, setUnlocked] = useState(isPortfolioUnlocked);
@@ -50,16 +55,17 @@ const visualHoldDelay = 2000;
 const vibrationDuration = 420;
 const intentionalHoldDuration = 250;
 const chargeDrainDuration = 520;
-const chargeInks = [[70, 111, 119], [133, 79, 105], [139, 119, 57], [43, 48, 47]];
 type HoldBounds = { left: number; top: number; right: number; bottom: number };
-type HoldBody = { element: HTMLElement; anchor: HTMLElement; index: number; held: boolean; x: number; y: number; paintedX: number; paintedY: number; jitterX: number; jitterY: number; quakePhase: number; quakeStrength: number; vx: number; vy: number; angle: number; spin: number };
-const scatterDirection = (index: number) => index * 2.399963229728653 + .63;
-function samplePortfolioQuake(progress: number, phase: number, index: number, envelope = 1) {
+type HoldBody = { element: HTMLElement; anchor: HTMLElement; index: number; held: boolean; axis: "x" | "y"; x: number; y: number; paintedX: number; paintedY: number; jitterX: number; jitterY: number; quakePhase: number; quakeStrength: number; vx: number; vy: number; angle: number; spin: number };
+function scatterDirection() {
+  return [[1,0],[0,1],[-1,0],[0,-1]][Math.min(3,Math.floor(Math.random()*4))];
+}
+function samplePortfolioQuake(progress: number, phase: number, index: number, envelope = 1, axis: "x" | "y" = index % 2 ? "y" : "x") {
   const charge = Math.max(0, Math.min(1, progress)), decay = Math.max(0, Math.min(1, envelope));
   const amplitude = (1.5 * Math.sqrt(charge) + 2.5 * charge * charge) * decay;
   const angularAmplitude = (.35 * Math.sqrt(charge) + 1.25 * charge * charge) * decay;
   const angle = phase + index * 1.73;
-  return { x: Math.sin(angle) * amplitude, y: Math.cos(angle * 1.19) * amplitude, angle: Math.sin(angle * .73) * angularAmplitude, amplitude, angularAmplitude };
+  return { x: axis === "x" ? Math.sin(angle) * amplitude : 0, y: axis === "y" ? Math.cos(angle * 1.19) * amplitude : 0, angle: Math.sin(angle * .73) * angularAmplitude, amplitude, angularAmplitude };
 }
 function stepPortfolioScatter(body: HoldBody, delta: number, charge: number, bounds: HoldBounds) {
   const speed = (28 * charge + 1100 * charge * charge) * (1 + (body.index % 3) * .11);
@@ -136,10 +142,8 @@ export function usePortfolioHold(open: () => void, enabled: boolean) {
       for (const property of ["--portfolio-hold-charge", "--portfolio-hold-ink"]) surface.style.removeProperty(property);
       return;
     }
-    const phase = charge * (chargeInks.length - 1), index = Math.min(chargeInks.length - 2, Math.floor(phase)), blend = phase - index;
-    const ink = chargeInks[index].map((channel, component) => Math.round(channel + (chargeInks[index + 1][component] - channel) * blend));
     surface.style.setProperty("--portfolio-hold-charge", charge.toFixed(4));
-    surface.style.setProperty("--portfolio-hold-ink", `rgb(${ink.join(" ")})`);
+    surface.style.setProperty("--portfolio-hold-ink", "rgb(150 150 150)");
   }, []);
   const drainCharge = useCallback((immediate = false) => {
     stopFrame();
@@ -234,7 +238,7 @@ export function usePortfolioHold(open: () => void, enabled: boolean) {
       for (const body of visual.current.bodies) {
         const rect = body.anchor.getBoundingClientRect(), homeLeft = rect.left + body.element.offsetLeft, homeTop = rect.top + body.element.offsetTop;
         if (!body.held && !stepPortfolioInertia(body, delta, { left: left - homeLeft, top: top - homeTop, right: right - homeLeft - body.element.offsetWidth, bottom: bottom - homeTop - body.element.offsetHeight })) resting = false;
-        const quake = samplePortfolioQuake(body.quakeStrength, body.quakePhase + elapsed / 1000 * (24 + body.quakeStrength * 35), body.index, envelope);
+        const quake = samplePortfolioQuake(body.quakeStrength, body.quakePhase + elapsed / 1000 * (24 + body.quakeStrength * 35), body.index, envelope, body.axis);
         body.jitterX = quake.x; body.jitterY = quake.y;
         body.paintedX = Number((body.x + quake.x).toFixed(3)); body.paintedY = Number((body.y + quake.y).toFixed(3)); body.angle = Number(quake.angle.toFixed(3));
         if (body.held && envelope === 0) body.element.style.removeProperty("transform");
@@ -255,8 +259,8 @@ export function usePortfolioHold(open: () => void, enabled: boolean) {
     const started = window.performance.now();
     let last = started;
     visual.current.bodies = quiet.current ? [] : [...(chargeSurface.current?.querySelectorAll<HTMLElement>(".private-hold-leaf") ?? [])].map((element, index) => {
-      const body = { element, anchor: element.closest<HTMLElement>(".private-hold-anchor") ?? element, index, held: Boolean(element.closest("[data-portfolio-hold-trigger]")), x: 0, y: 0, paintedX: 0, paintedY: 0, jitterX: 0, jitterY: 0, quakePhase: 0, quakeStrength: 0, vx: 0, vy: 0, angle: 0, spin: 0 };
-      body.vx = Math.cos(scatterDirection(index)); body.vy = Math.sin(scatterDirection(index));
+      const direction = scatterDirection();
+      const body: HoldBody = { element, anchor: element.closest<HTMLElement>(".private-hold-anchor") ?? element, index, held: Boolean(element.closest("[data-portfolio-hold-trigger]")), axis: direction[0] === 0 ? "y" : "x", x: 0, y: 0, paintedX: 0, paintedY: 0, jitterX: 0, jitterY: 0, quakePhase: 0, quakeStrength: 0, vx: direction[0], vy: direction[1], angle: 0, spin: 0 };
       return body;
     });
     chargeSurface.current?.removeAttribute("data-portfolio-returning");
@@ -290,7 +294,7 @@ export function usePortfolioHold(open: () => void, enabled: boolean) {
       for (const { body, rect } of measured) {
         const homeLeft = rect.left + body.element.offsetLeft, homeTop = rect.top + body.element.offsetTop;
         if (!body.held && scatter > 0) stepPortfolioScatter(body, delta, scatter, { left: left - homeLeft, top: top - homeTop, right: right - homeLeft - body.element.offsetWidth, bottom: bottom - homeTop - body.element.offsetHeight });
-        const quake = samplePortfolioQuake(progress, quakePhase, body.index);
+        const quake = samplePortfolioQuake(progress, quakePhase, body.index, 1, body.axis);
         body.quakePhase = quakePhase; body.quakeStrength = progress; body.jitterX = quake.x; body.jitterY = quake.y;
         body.paintedX = Number((body.x + quake.x).toFixed(3)); body.paintedY = Number((body.y + quake.y).toFixed(3));
         body.angle = Number(quake.angle.toFixed(3));
@@ -478,7 +482,7 @@ export function PortfolioPassword({ open, onClose, onExitComplete }: PasswordPro
     });
   }, []);
 
-  return createPortal(<AnimatePresence onExitComplete={finishedExit}>{open && <motion.div key="portfolio-password" className="private-password-overlay" initial={false} role="presentation" style={{ color: settings.menu_color, fontFamily: settings.menu_font_family, fontSize: `${settings.menu_font_size}px`, letterSpacing: `${settings.menu_letter_spacing}px` }} onClick={(event) => { if (event.target === event.currentTarget) close(); }}>
+  return createPortal(<AnimatePresence onExitComplete={finishedExit}>{open && <motion.div key="portfolio-password" className="private-password-overlay" initial={false} role="presentation" style={{ color: "#969696", fontFamily: settings.menu_font_family, fontSize: `${settings.menu_font_size}px`, letterSpacing: `${settings.menu_letter_spacing}px` }} onClick={(event) => { if (event.target === event.currentTarget) close(); }}>
     <motion.form ref={form} tabIndex={-1} className="private-password-form" role="dialog" aria-modal="true" aria-label="Password" aria-busy={busy} aria-describedby={feedback ? "portfolio-password-feedback" : undefined}
       initial={{ y: reduced ? 0 : "100vh", scale: reduced ? 1 : .92 }} animate={{ y: 0, scale: 1 }} exit={{ y: reduced ? 0 : "100vh", scale: reduced ? 1 : .92 }} transition={reduced ? { duration: 0 } : portfolioSpring}
       onClick={(event) => event.stopPropagation()} onSubmit={async (event) => {

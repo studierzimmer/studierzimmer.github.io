@@ -11,6 +11,7 @@ const {pgcrypto}=await import(pathToFileURL(path.join(path.dirname(modulePath),"
 const sql=fs.readFileSync(new URL("../supabase/sql/repair_private_portfolio.sql",import.meta.url),"utf8");
 const passwordFix=fs.readFileSync(new URL("../supabase/migrations/20261215192807_repair_portfolio_password_safeupdate.sql",import.meta.url),"utf8");
 const notebooksUpgrade=fs.readFileSync(new URL("../supabase/migrations/20261215195927_extend_private_portfolio_notebooks.sql",import.meta.url),"utf8");
+const sectionsUpgrade=fs.readFileSync(new URL("../supabase/migrations/20261215220010_portfolio_sections_private_jewelry.sql",import.meta.url),"utf8");
 const db=new PGlite({extensions:{pgcrypto}});
 const owner="00000000-0000-4000-8000-000000000001",member="00000000-0000-4000-8000-000000000002";
 const image="media/00000000-0000-4000-8000-000000000003.jpg",orphan="media/00000000-0000-4000-8000-000000000004.jpg";
@@ -152,5 +153,87 @@ try{
   await as("authenticated",owner,"SELECT public.sz_portfolio_save($1::jsonb)",[JSON.stringify(manifest)]);
   assert.deepEqual((await as("anon",null,"SELECT public.sz_portfolio_read($1) AS value",[freshUnlock.token])).rows[0].value,manifest,"legacy single-book payloads remain valid after the upgrade");
   assert.deepEqual(await snapshot(),before);
-  console.log("PASS PostgreSQL: repeatable repair/password/notebook upgrades preserve data/OID/owner/ACL; actual password rotation; multiple-private-notebook validation, atomic rejection, legacy support and referenced-download-only RLS; no list/sign/orphan access; unchanged public contents. Isolated PGlite, no production connection.");
+  // The new section/legacy-privacy upgrade runs against intentionally permissive
+  // old artwork policies: restrictive guards must close only migrated records.
+  await db.exec(`CREATE TABLE public.artworks(id text PRIMARY KEY,is_published boolean NOT NULL,label text NOT NULL,is_jewelry boolean NOT NULL DEFAULT false);
+    ALTER TABLE public.artworks ENABLE ROW LEVEL SECURITY; GRANT ALL ON public.artworks TO anon,authenticated;
+    CREATE POLICY fixture_artworks_open ON public.artworks FOR ALL TO anon,authenticated USING(true) WITH CHECK(true);
+    INSERT INTO public.artworks(id,is_published,label) VALUES('public-original',true,'Original public work'),('private-original',true,'Original private recovery record');`);
+  const beforeSections=await portfolioSnapshot(),sectionRPCs=(await notebookRPCs()).rows;
+  const originalArtworks=(await db.query("SELECT id,is_published,label FROM public.artworks ORDER BY id")).rows;
+  for(let pass=0;pass<2;pass++){
+    await db.exec(sectionsUpgrade);
+    assert.deepEqual(await portfolioSnapshot(),beforeSections,"section upgrade is additive: no password/session/attempt/manifest/timestamp changes");
+    assert.deepEqual((await notebookRPCs()).rows,sectionRPCs,"section upgrade preserves existing RPC OID/owner/ACL/search_path/security");
+    assert.deepEqual(await snapshot(),before,"section upgrade leaves unrelated public content/buckets/policies intact");
+    assert.deepEqual((await db.query("SELECT id,is_published,label FROM public.artworks ORDER BY id")).rows,originalArtworks,"section upgrade preserves existing artwork rows and metadata");
+  }
+  const projectImage="media/00000000-0000-4000-8000-000000000006.png",jewelryImage="media/00000000-0000-4000-8000-000000000007.jpg",jewelryExtra="media/00000000-0000-4000-8000-000000000008.webp";
+  for(const name of [projectImage,jewelryImage,jewelryExtra])await db.query("INSERT INTO storage.objects(bucket_id,name) VALUES('sz-private-portfolio-v1',$1)",[name]);
+  const sectionBook={id:"section-notebook",title:"Original notebook title",format:"square",pages:[secondImage]};
+  const sectionProject={id:"section-project",title:"Original project title",description:"Original project description\nOriginal line.",images:[projectImage]};
+  const sectionJewel={id:"original-jewelry-id",title:"Original Jewelry title",description:"Original Jewelry description",year:2026,images:[jewelryImage,jewelryExtra]};
+  const sections=[{id:"notebooks",title:"Notebooks",kind:"notebook",notebooks:[sectionBook]},{id:"projects",title:"Progetti",kind:"grid",projects:[sectionProject]},{id:"jewelry",title:"Jewelry",kind:"grid",projects:[sectionJewel]}];
+  const full={book:{title:sectionBook.title,format:sectionBook.format,pages:[...sectionBook.pages]},notebooks:[sectionBook],projects:[sectionProject],sections};
+  await as("authenticated",owner,"SELECT public.sz_portfolio_save($1::jsonb)",[JSON.stringify(full)]);
+  assert.deepEqual((await as("anon",null,"SELECT public.sz_portfolio_read($1) AS value",[freshUnlock.token])).rows[0].value,full,"three section payloads/year/original metadata roundtrip exactly");
+  for(const name of [secondImage,projectImage,jewelryImage,jewelryExtra])assert.equal(await downloadable(name),1,"guest may download every referenced section original");
+  for(const name of [image,orphan])assert.equal(await downloadable(name),0,"removed legacy and orphan originals remain stored but not guest-downloadable");
+  for(const operation of ["storage.object.list","storage.object.sign",""])assert.equal(await downloadable(jewelryExtra,operation),0);
+  assert.equal(await downloadable(jewelryImage,"storage.object.get_authenticated",{}),0);
+  assert.equal(await downloadable(jewelryImage,"storage.object.get_authenticated",{"x-portfolio-token":"c".repeat(64)}),0);
+  await assert.rejects(as("authenticated",member,"SELECT public.sz_portfolio_save($1::jsonb)",[JSON.stringify(full)]));
+  const accepted=(await db.query("SELECT * FROM sz_portfolio_private.config WHERE singleton")).rows;
+  const invalidSections=[null,{},[null],[{}],[...sections,sections[0]],
+    [{...sections[0],id:""}],[{...sections[0],id:"x".repeat(101)}],[{...sections[0],title:null}],[{...sections[0],title:""}],[{...sections[0],title:"x".repeat(201)}],
+    [{...sections[0],kind:"unknown"}],[{...sections[0],kind:null}],[{...sections[0],notebooks:null}],[{...sections[0],projects:[]}],
+    [{...sections[1],projects:null}],[{...sections[1],notebooks:[]}],
+    [{...sections[0],notebooks:[sectionBook,sectionBook]}],[sections[0],{...sections[0],id:"other-notebook-section"}],
+    [{...sections[0],notebooks:[{...sectionBook,pages:null}]}],[{...sections[0],notebooks:[{...sectionBook,format:"unknown"}]}],
+    [{...sections[0],notebooks:[{...sectionBook,pages:["https://example.invalid/public.jpg"]}]}],[{...sections[0],notebooks:[{...sectionBook,pages:Array(301).fill(secondImage)}]}],
+    [{...sections[1],projects:[sectionProject,sectionProject]}],[{...sections[1],projects:[{...sectionProject,images:null}]}],[{...sections[1],projects:[{...sectionProject,images:[]}]}],[{...sections[1],projects:[{...sectionProject,images:Array(41).fill(projectImage)}]}],
+    [{...sections[1],projects:[{...sectionProject,images:["media/00000000-0000-4000-8000-000000000099.jpg"]}]}],
+    ...[null,"2026",-1,10000,2026.5,true].map(year=>[{...sections[2],projects:[{...sectionJewel,year}]}]),
+    Array.from({length:51},(_,index)=>({...sections[1],id:`section-${index}`}))];
+  for(const invalid of invalidSections){
+    await assert.rejects(as("authenticated",owner,"SELECT public.sz_portfolio_save($1::jsonb)",[JSON.stringify({...full,sections:invalid})]));
+    assert.deepEqual((await db.query("SELECT * FROM sz_portfolio_private.config WHERE singleton")).rows,accepted,"malformed sections/IDs/kinds/media/year/null/limits reject atomically");
+  }
+  for(const year of [0,9999]){
+    const boundary={...full,sections:[{...sections[2],projects:[{...sectionJewel,year}]}]};
+    await as("authenticated",owner,"SELECT public.sz_portfolio_save($1::jsonb)",[JSON.stringify(boundary)]);
+    assert.deepEqual((await as("anon",null,"SELECT public.sz_portfolio_read($1) AS value",[freshUnlock.token])).rows[0].value,boundary,"integer year bounds are preserved, not clamped or removed");
+  }
+  const maximumBooks={...full,sections:[{...sections[0],notebooks:Array.from({length:50},(_,index)=>({...sectionBook,id:`book-${index}`,pages:[]}))}]};
+  const maximumPages={...full,sections:[{...sections[0],notebooks:[{...sectionBook,pages:Array(300).fill(secondImage)}]}]};
+  const maximumProjects={...full,sections:[{...sections[1],projects:Array.from({length:300},(_,index)=>({...sectionProject,id:`project-${index}`}))}]};
+  const maximumImages={...full,sections:[{...sections[2],projects:[{...sectionJewel,images:Array(40).fill(jewelryImage)}]}]};
+  for(const boundary of [maximumBooks,maximumPages,maximumProjects,maximumImages,{...full,sections:Array.from({length:50},(_,index)=>({...sections[1],id:`section-${index}`,projects:[]}))}]){
+    await as("authenticated",owner,"SELECT public.sz_portfolio_save($1::jsonb)",[JSON.stringify(boundary)]);
+    assert.deepEqual((await as("anon",null,"SELECT public.sz_portfolio_read($1) AS value",[freshUnlock.token])).rows[0].value,boundary);
+  }
+  for(const legacy of [manifest,multi,{...manifest,notebooks:[],sections:[]}]){
+    await as("authenticated",owner,"SELECT public.sz_portfolio_save($1::jsonb)",[JSON.stringify(legacy)]);
+    assert.deepEqual((await as("anon",null,"SELECT public.sz_portfolio_read($1) AS value",[freshUnlock.token])).rows[0].value,legacy,"legacy single/multiple notebooks and explicit empty sections remain valid");
+  }
+  await as("authenticated",owner,"SELECT public.sz_portfolio_save($1::jsonb)",[JSON.stringify(full)]);
+  await db.exec("UPDATE public.artworks SET portfolio_section_id='jewelry' WHERE id='private-original'; REVOKE ALL ON FUNCTION public.is_admin() FROM PUBLIC,anon; GRANT EXECUTE ON FUNCTION public.is_admin() TO authenticated;");
+  for(const [role,uid]of[["anon",null],["authenticated",member]]){
+    const visible=(await as(role,uid,"SELECT id FROM public.artworks ORDER BY id")).rows;
+    assert.deepEqual(visible,[{id:"public-original"}],"permissive old policies cannot reveal a migrated recovery row; anon needs no is_admin EXECUTE");
+    assert.equal((await as(role,uid,"UPDATE public.artworks SET label='forbidden' WHERE id='private-original' RETURNING id")).rows.length,0);
+    assert.equal((await as(role,uid,"DELETE FROM public.artworks WHERE id='private-original' RETURNING id")).rows.length,0);
+  }
+  assert.deepEqual((await as("authenticated",owner,"SELECT id FROM public.artworks ORDER BY id")).rows,[{id:"private-original"},{id:"public-original"}],"owner can inspect preserved originals");
+  for(const change of ["label='forbidden'","portfolio_section_id=NULL"]){
+    assert.equal((await as("authenticated",owner,`UPDATE public.artworks SET ${change} WHERE id='private-original' RETURNING id`)).rows.length,0,"even owner cannot edit/unmark migrated originals via public CRUD");
+  }
+  assert.equal((await as("authenticated",owner,"DELETE FROM public.artworks WHERE id='private-original' RETURNING id")).rows.length,0,"even owner cannot delete migrated originals via public CRUD");
+  await assert.rejects(as("authenticated",owner,"UPDATE public.artworks SET portfolio_section_id='jewelry' WHERE id='public-original'"),"public clients cannot silently migrate/mark another artwork");
+  await assert.rejects(as("authenticated",owner,"INSERT INTO public.artworks(id,is_published,label,is_jewelry) VALUES('forbidden-new-jewelry',true,'Must use private manager',true)"));
+  await assert.rejects(as("authenticated",owner,"INSERT INTO public.artworks(id,is_published,label,portfolio_section_id) VALUES('forbidden-new-marker',true,'Must use private manager','jewelry')"));
+  await assert.rejects(as("authenticated",owner,"UPDATE public.artworks SET is_jewelry=true WHERE id='public-original'"),"stale public editors cannot create/publish new Jewelry items");
+  assert.deepEqual((await db.query("SELECT id,is_published,label FROM public.artworks ORDER BY id")).rows,originalArtworks,"privacy guards preserve all original rows/assets metadata");
+  assert.deepEqual(await snapshot(),before);
+  console.log("PASS PostgreSQL: repeatable repair/password/notebook/section upgrades preserve data/OID/owner/ACL; actual password rotation, validation and download-only RLS. Isolated PGlite, no production connection.");
 }finally{await db.close();}

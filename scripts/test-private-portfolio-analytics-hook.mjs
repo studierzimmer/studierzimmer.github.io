@@ -74,5 +74,20 @@ for (const field of ["ownerOrAuthPending", "loaded", "unlocked"]) {
 {
   const f = fixture({ auto: false }); f.render(); f.unmount(); f.settle("visit", true); await flush(); assert.deepEqual(f.actions, ["visit"]); f.action("project_open"); assert.deepEqual(f.actions, ["visit"]); assert.equal(f.listeners, 0);
 }
+{
+  const f = fixture({ mode: "grid" }); f.render(); await flush();
+  f.render({ viewRevision: 0 }); await flush(); assert.deepEqual(f.actions, ["visit", "grid_view"], "omitted revision and explicit zero identify the same view");
+  f.render({ viewRevision: 1 }); await flush(); f.render({ viewRevision: 1 }); await flush();
+  f.render({ viewRevision: 2 }); await flush();
+  assert.deepEqual(f.actions, ["visit", "grid_view", "grid_view", "grid_view"], "consecutive private grid sections each count one generic view without recounting the visit");
+  f.render({ mode: "book", viewRevision: 3, bookReady: false }); await flush(); assert.equal(f.actions.length, 4);
+  f.render({ bookReady: true }); await flush(); f.render({ viewRevision: 4 }); await flush();
+  assert.deepEqual(f.actions.slice(-2), ["book_view", "book_view"]);assert.equal(f.actions.filter((action) => action === "visit").length, 1);
+  f.unmount();
+}
+{
+  const f = fixture({ consent: "necessary", mode: "grid" }); f.render(); f.render({ viewRevision: 1 }); f.render({ viewRevision: 2 });
+  f.consent("analytics"); await flush(); assert.deepEqual(f.actions, ["visit", "grid_view"], "consent counts only the current section, not prior same-kind views");f.unmount();
+}
 assert.doesNotMatch(source, /fetch\(|supabase|localStorage|sessionStorage|setTimeout|project\.id|book\.id|password/);
 console.log("PASS: success-only authorized visit/current-mode telemetry; opt-in after entry, read/owner/pending/exclusion gates, stable callbacks, StrictMode pending dedupe, option/privacy/mode races, no retry loops or past-click backfill, stale-unmount cleanup (mocked only).");

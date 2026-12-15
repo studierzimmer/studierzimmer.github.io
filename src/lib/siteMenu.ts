@@ -26,14 +26,14 @@ export function moveMenuItem(items: readonly MenuItem[], id: MenuKey, position: 
   return next;
 }
 
-/** Retire the standalone Fashion UI without deleting its saved configuration. */
+/** Private destinations retain their saved configuration but never enter the public menu. */
 export function activeMenuItems(items: readonly MenuItem[]): MenuItem[] {
-  return items.filter((item) => item.id !== "fashion");
+  return items.filter((item) => item.id !== "fashion" && item.id !== "jewelry");
 }
 
 export function moveActiveMenuItem(items: readonly MenuItem[], id: MenuKey, position: number): MenuItem[] {
   const reordered = moveMenuItem(activeMenuItems(items), id, position);
   let index = 0;
   // Keep retired entries, including their label/image/visibility, intact.
-  return items.map((item) => item.id === "fashion" ? item : reordered[index++]);
+  return items.map((item) => item.id === "fashion" || item.id === "jewelry" ? item : reordered[index++]);
 }

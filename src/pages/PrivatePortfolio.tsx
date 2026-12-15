@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type PointerEvent, type TouchEvent } from "react";
+import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type PointerEvent, type ReactNode, type TouchEvent } from "react";
 import { AnimatePresence, animate, motion, useMotionValue, useReducedMotion, useTransform, type MotionValue } from "framer-motion";
 import { Pencil } from "lucide-react";
 import { Navigate, useNavigate } from "react-router-dom";
@@ -17,7 +17,7 @@ import { PortfolioProjectEditor, ProjectModal } from "@/components/admin/Private
 import { portfolioSpring, usePortfolioAccess } from "@/components/portfolio/PortfolioAccess";
 import { getPrivateNotebookMemory } from "@/components/portfolio/privateNotebookSession";
 import usePrivatePortfolioAnalytics from "@/hooks/usePrivatePortfolioAnalytics";
-import { getPortfolioSessionEpoch, getPortfolioNotebooks, isPortfolioEditor, PORTFOLIO_CHANGE, PORTFOLIO_ENABLED, readPortfolio, resolvePortfolioMedia, savePortfolio, toViewerBook, type PortfolioManifest, type PortfolioProject } from "@/services/privatePortfolioRepository";
+import { getPortfolioSessionEpoch, getPortfolioSections, withPortfolioSections, isPortfolioEditor, PORTFOLIO_CHANGE, PORTFOLIO_ENABLED, readPortfolio, resolvePortfolioMedia, savePortfolio, toViewerBook, type PortfolioManifest, type PortfolioProject, type PortfolioSection } from "@/services/privatePortfolioRepository";
 import "@/styles/private-portfolio.css";
 type PrivateBookView = ReturnType<typeof toViewerBook>;
 type PrivateIncomingBook = { id: string; view: PrivateBookView; page: number; autoOpen: boolean; direction: BookDeckDirection };
@@ -34,6 +34,22 @@ function mediaFrame(ratio: number, width: number, height: number) {
 }
 interface MediaPool { controller: AbortController; urls: Record<string, string>; releases: Array<() => void>; pending: Map<string, Promise<void>> }
 function newPool(): MediaPool { return { controller: new AbortController(), urls: Object.create(null), releases: [], pending: new Map() }; }
+function sectionNotebooks(section: PortfolioSection | undefined) { return section?.kind === "notebook" ? section.notebooks : []; }
+function sectionProjects(section: PortfolioSection | undefined) { return section?.kind === "grid" ? section.projects : []; }
+function updateSectionProject(manifest: PortfolioManifest, sectionId: string, project: PortfolioProject) {
+  const sections = getPortfolioSections(manifest), current = sections.find((section) => section.id === sectionId);
+  if (current?.kind !== "grid" || !current.projects.some((item) => item.id === project.id)) throw new Error("Il progetto non è più disponibile in questa sezione.");
+  return withPortfolioSections(manifest, sections.map((section) => section.id === sectionId && section.kind === "grid" ? { ...section, projects: section.projects.map((item) => item.id === project.id ? project : item) } : section));
+}
+function SectionPane({ index, active, locked, progress, children }: { index: number; active: boolean; locked: boolean; progress: MotionValue<number>; children: ReactNode }) {
+  const ref = useRef<HTMLDivElement>(null), y = useTransform(progress, (value) => `${(index - value) * 100}%`);
+  useLayoutEffect(() => { if (ref.current) ref.current.inert = !active || locked; }, [active, locked]);
+  return <motion.div ref={ref} className="private-section-panel" style={{ y, pointerEvents: active && !locked ? "auto" : "none" }} aria-hidden={!active}>{children}</motion.div>;
+}
+function BookLifetime({ bookId, onDispose, children }: { bookId: string; onDispose: (id: string) => void; children: ReactNode }) {
+  useEffect(() => () => onDispose(bookId), [bookId, onDispose]);
+  return children;
+}
 
 function GridPane({ projects, urls, active, offset, progress, promoting, blossoming, reduced, onOpen }: {
   projects: PortfolioProject[]; urls: Record<string, string>; active: boolean; offset: number; progress: MotionValue<number>;
@@ -57,7 +73,8 @@ export default function PrivatePortfolio() {
   const unlocked = usePortfolioAccess();
   const { isAdmin, authLoading } = useInlineSiteEditing();
   const editor = isPortfolioEditor(isAdmin);
-  const sessionEpoch = getPortfolioSessionEpoch(), sessionMemory = getPrivateNotebookMemory(sessionEpoch);
+  const activeSectionId = useRef("portfolio-notebooks");
+  const sessionEpoch = getPortfolioSessionEpoch(), sessionMemory = getPrivateNotebookMemory(sessionEpoch, activeSectionId.current);
   const [revision, setRevision] = useState(0);
   const [manifest, setManifest] = useState<PortfolioManifest | null>(null);
   const [viewer, setViewer] = useState<ReturnType<typeof toViewerBook> | null>(null);
@@ -68,7 +85,10 @@ export default function PrivatePortfolio() {
   const [notebookStage, setNotebookStage] = useState<"is-outside" | "is-entering" | "is-visible">("is-outside");
   const [urls, setUrls] = useState<Record<string, string>>({});
   const [loading, setLoading] = useState(true), [error, setError] = useState("");
-  const [mode, setMode] = useState<"book" | "grid">("book"), [targetMode, setTargetMode] = useState<"book" | "grid">("book");
+  const [sectionIndex, setSectionIndex] = useState(0), [targetSectionIndex, setTargetSectionIndex] = useState(0);
+  const [sectionBooks, setSectionBooks] = useState(() => new Map<string, PrivateBookView>());
+  const sectionBooksRef = useRef(sectionBooks); sectionBooksRef.current = sectionBooks;
+  const readyBooks = useRef(new Set<string>());
   const [moving, setMoving] = useState(false), [page, setPage] = useState(0);
   const [selectedId, setSelectedId] = useState<string | null>(null), [detailOpen, setDetailOpen] = useState(false);
   const [detailRatio, setDetailRatio] = useState(1), [detailLoading, setDetailLoading] = useState(false), [detailError, setDetailError] = useState("");
@@ -81,6 +101,7 @@ export default function PrivatePortfolio() {
   const root = useRef<HTMLElement>(null), bookPanel = useRef<HTMLDivElement>(null), gridPanel = useRef<HTMLDivElement>(null), dialog = useRef<HTMLDivElement>(null);
   const pool = useRef(newPool()), alive = useRef(true), sequence = useRef(0), phase = useRef<"idle" | "drag" | "mode" | "page" | "notebook">("idle");
   const animation = useRef<{ stop: () => void } | null>(null), savingRef = useRef(false);
+  const routeLeaving = useRef(false), routeExitEpoch = useRef(0);
   const selectedRef = useRef(selectedId), currentSize = useRef(size), pageMemory = useRef<Record<string, number>>(sessionMemory.pages), previousPage = useRef(0);
   const selectedNotebook = useRef(selectedNotebookId), notebookRequest = useRef(0);
   const notebookMemory = useRef(sessionMemory);
@@ -89,21 +110,26 @@ export default function PrivatePortfolio() {
   const notebookLoadingId = useRef<string | null>(null);
   const notebookScroll = useRef<HTMLDivElement>(null);
   const notebookReady = useRef<{ id: string; finish: (ready: boolean) => void } | null>(null);
+  const waitNotebookReadyRef = useRef<(id: string, signal: AbortSignal) => Promise<boolean>>();
   const pendingNotebook = useRef<{ id: string; direction?: BookDeckDirection } | null>(null);
   const selectNotebookRef = useRef<(id: string, direction?: BookDeckDirection) => Promise<void>>();
   const activeViewer = useRef(viewer); activeViewer.current = viewer;
   const restoreFocus = useRef<HTMLElement | null>(null), suppressClick = useRef(0);
   const position = useMotionValue(0), pageProgress = useMotionValue(0);
-  const bookY = useTransform(position, (value) => `${-value * 100}%`), gridY = useTransform(position, (value) => `${(1 - value) * 100}%`);
+  const idlePageProgress = useMotionValue(0);
   selectedRef.current = selectedId; currentSize.current = size;
-  const count = pageCount(manifest?.projects ?? []), promoting = previousPage.current !== page;
-  const notebooks = manifest ? getPortfolioNotebooks(manifest) : [];
-  const notebookChoices = useMemo(() => manifest ? getPortfolioNotebooks(manifest).map((notebook) => ({ notebook, book: toViewerBook(manifest, {}, notebook).book })) : [], [manifest]);
+  const sections = useMemo(() => manifest ? getPortfolioSections(manifest) : [], [manifest]);
+  const section = sections[sectionIndex], mode = section?.kind === "grid" ? "grid" : "book";
+  // Keep the empty notebook projection stable: otherwise each moving-state
+  // render recreates nextPage and tears down its active pointer stream.
+  const projects = useMemo(() => sectionProjects(section), [section]), count = pageCount(projects), promoting = previousPage.current !== page;
+  const notebooks = sectionNotebooks(section);
+  const notebookChoices = useMemo(() => manifest ? sectionNotebooks(getPortfolioSections(manifest)[sectionIndex]).map((notebook) => ({ notebook, book: toViewerBook(manifest, {}, notebook).book })) : [], [manifest, sectionIndex]);
   const notebookChoicesRef = useRef(notebookChoices); notebookChoicesRef.current = notebookChoices;
-  const trackPrivate = usePrivatePortfolioAnalytics({ unlocked, loaded: Boolean(manifest) && !loading, mode,
+  const trackPrivate = usePrivatePortfolioAnalytics({ unlocked, loaded: Boolean(manifest) && !loading, mode, viewRevision: sectionIndex,
     bookReady: Boolean(viewer?.pages.length) && readyNotebookBookId === viewer?.book.id && notebookStage === "is-visible",
     ownerOrAuthPending: isAdmin || editor || authLoading !== false });
-  const detail = manifest?.projects.find((project) => project.id === selectedId);
+  const detail = projects.find((project) => project.id === selectedId);
   const frame = mediaFrame(detailRatio, size.w, size.h);
   useEffect(() => {
     if (mode !== "book" || readyNotebookBookId !== viewer?.book.id || notebookStage === "is-visible") return;
@@ -124,7 +150,7 @@ export default function PrivatePortfolio() {
   useEffect(() => {
     const current = newPool(); pool.current = current;
     animation.current?.stop(); phase.current = "idle"; position.set(0); pageProgress.set(0);
-    setMode("book"); setTargetMode("book"); setMoving(false);
+    setSectionIndex(0); setTargetSectionIndex(0); setMoving(false); setSectionBooks(new Map()); readyBooks.current.clear(); activeSectionId.current = "portfolio-notebooks";
     notebookRequest.current++; setNotebookListOpen(false); setNotebookBusy(false); setNotebookError("");
     notebookAbort.current?.abort(); notebookReady.current?.finish(false); pendingNotebook.current = null; notebookLoadingId.current = null;
     setIncomingNotebook(null); setAutoOpenBookId(null); setReadyNotebookBookId(null); setNotebookStage("is-outside");
@@ -152,7 +178,7 @@ export default function PrivatePortfolio() {
     const queued: string[] = [], requested = new Set<string>();
     const pump = () => {
       while (active && running < 2 && queued.length) {
-        const id = queued.shift()!, notebook = getPortfolioNotebooks(manifest).find((item) => item.id === id);
+        const id = queued.shift()!, notebook = sectionNotebooks(getPortfolioSections(manifest)[sectionIndex]).find((item) => item.id === id);
         if (!notebook) continue;
         running++;
         void ensureMedia([notebook.pages[0], notebook.pages[notebook.pages.length - 1]].filter(Boolean)).catch(() => undefined).finally(() => { running--; pump(); });
@@ -164,44 +190,52 @@ export default function PrivatePortfolio() {
     const observer = new IntersectionObserver((entries) => entries.forEach((entry) => { if (entry.isIntersecting) { request(entry.target as HTMLElement); observer.unobserve(entry.target); } }), { root: notebookScroll.current, rootMargin: "160px" });
     rows.forEach((row) => observer.observe(row));
     return () => { active = false; queued.length = 0; observer.disconnect(); };
-  }, [manifest, notebookListOpen, ensureMedia]);
+  }, [manifest, sectionIndex, notebookListOpen, ensureMedia]);
   useEffect(() => {
     if (!manifest || notebookListOpen || mode !== "book") return;
-    const choices = getPortfolioNotebooks(manifest), index = choices.findIndex((choice) => choice.id === selectedNotebookId);
+    const choices = sectionNotebooks(getPortfolioSections(manifest)[sectionIndex]), index = choices.findIndex((choice) => choice.id === selectedNotebookId);
     const paths = [choices[index - 1], choices[index + 1]].filter(Boolean).flatMap((choice) => [choice.pages[0], choice.pages[choice.pages.length - 1]]).filter(Boolean);
     void ensureMedia(paths).catch(() => undefined);
-  }, [manifest, selectedNotebookId, notebookListOpen, mode, ensureMedia]);
+  }, [manifest, sectionIndex, selectedNotebookId, notebookListOpen, mode, ensureMedia]);
   useEffect(() => {
     if (!PORTFOLIO_ENABLED || !unlocked) return;
     const ticket = ++sequence.current, owner = pool.current;
+    notebookRequest.current++; notebookAbort.current?.abort(); notebookReady.current?.finish(false); pendingNotebook.current = null; notebookLoadingId.current = null;
+    animation.current?.stop(); phase.current = "idle"; setMoving(false); setNotebookBusy(false); setIncomingNotebook(null);
     let active = true;
     setLoading(true); setError("");
     void (async () => {
       try {
         const next = await readPortfolio(editor);
         if (!active || !alive.current || ticket !== sequence.current || owner !== pool.current) return;
-        const available = getPortfolioNotebooks(next), chosen = available.find((book) => book.id === selectedNotebook.current) ?? available[0];
-        const assets = await ensureMedia(chosen?.pages ?? []);
+        const ordered = getPortfolioSections(next), index = Math.max(0, ordered.findIndex((item) => item.id === activeSectionId.current)), target = ordered[index];
+        const memory = getPrivateNotebookMemory(sessionEpoch, target?.id ?? "portfolio-notebooks");
+        const available = sectionNotebooks(target), chosen = available.find((book) => book.id === memory.selectedId) ?? available[0];
+        const gridPage = Math.min(memory.gridPage, pageCount(sectionProjects(target)) - 1);
+        const assets = await ensureMedia(chosen?.pages ?? pageProjects(sectionProjects(target), gridPage).map((project) => project.images[0]));
         if (!active || !alive.current || ticket !== sequence.current || owner !== pool.current) return;
         const prepared = chosen ? toViewerBook(next, assets, chosen) : null;
-        const entry = chosen ? bookDeckEntry(pageMemory.current, chosen.id, chosen.pages.length) : null;
+        const entry = chosen ? bookDeckEntry(memory.pages, chosen.id, chosen.pages.length) : null;
         if (prepared && entry) await prepareBookDeckPages(prepared.pages, entry.page, owner.controller.signal);
         if (!active || !alive.current || ticket !== sequence.current || owner !== pool.current) return;
-        selectedNotebook.current = chosen?.id ?? ""; notebookMemory.current.selectedId = selectedNotebook.current; setSelectedNotebookId(selectedNotebook.current);
-        if (chosen && entry) pageMemory.current[chosen.id] = entry.page;
+        activeSectionId.current = target?.id ?? "portfolio-notebooks"; notebookMemory.current = memory; pageMemory.current = memory.pages;
+        selectedNotebook.current = chosen?.id ?? ""; memory.selectedId = selectedNotebook.current; setSelectedNotebookId(selectedNotebook.current);
+        if (chosen && entry) memory.pages[chosen.id] = entry.page;
+        memory.gridPage = gridPage; setSectionIndex(index); setTargetSectionIndex(index); position.set(index); setPage(gridPage); previousPage.current = gridPage;
+        if (target && prepared) setSectionBooks((current) => new Map(current).set(target.id, prepared));
         setNotebookStage(activeViewer.current ? "is-visible" : "is-outside");
-        setManifest(next); setViewer(prepared); setAutoOpenBookId(entry?.autoOpen ? prepared?.book.id ?? null : null); setPage((value) => Math.min(value, pageCount(next.projects) - 1));
+        setManifest(next); setViewer(prepared); setAutoOpenBookId(entry?.autoOpen ? prepared?.book.id ?? null : null);
       } catch (failure) { if (active && alive.current && ticket === sequence.current) setError(errorMessage(failure)); }
       finally { if (active && alive.current && ticket === sequence.current) setLoading(false); }
     })();
     return () => { active = false; };
-  }, [unlocked, editor, sessionEpoch, revision, ensureMedia]);
+  }, [unlocked, editor, sessionEpoch, revision, ensureMedia, position]);
   useEffect(() => {
     if (!manifest || !unlocked) return;
     let active = true;
-    void ensureMedia(pageProjects(manifest.projects, page).map((project) => project.images[0])).catch((failure) => { if (active && alive.current) setError(errorMessage(failure)); });
+    void ensureMedia(pageProjects(sectionProjects(getPortfolioSections(manifest)[sectionIndex]), page).map((project) => project.images[0])).catch((failure) => { if (active && alive.current) setError(errorMessage(failure)); });
     return () => { active = false; };
-  }, [manifest, page, unlocked, ensureMedia]);
+  }, [manifest, sectionIndex, page, unlocked, ensureMedia]);
   useEffect(() => {
     if (!detail || !detailOpen) return;
     let active = true; setDetailLoading(true); setDetailError("");
@@ -227,31 +261,59 @@ export default function PrivatePortfolio() {
     const controls = animate(value, target, { ...portfolioSpring, onComplete: () => { animation.current = null; finish(true); } });
     animation.current = { stop: () => { controls.stop(); finish(false); } };
   }), [reduced]);
-  const show = useCallback(async (next: "book" | "grid") => {
-    if (!manifest || (phase.current !== "idle" && phase.current !== "drag") || selectedRef.current || bookInteractionOpen() || next === mode) return;
+  const show = useCallback(async (requestedIndex: number) => {
+    if (routeLeaving.current || !manifest || !sections.length || (phase.current !== "idle" && phase.current !== "drag") || selectedRef.current || bookInteractionOpen()) return;
     const dragged = phase.current === "drag";
-    phase.current = "mode"; setMoving(true); setTargetMode(next);
-    const owner = pool.current;
+    const nextIndex = Math.max(0, Math.min(sections.length - 1, requestedIndex)), next = sections[nextIndex];
+    phase.current = "mode"; setMoving(true); setTargetSectionIndex(nextIndex);
+    const owner = pool.current, context = sequence.current, controller = new AbortController(); notebookAbort.current = controller;
+    const valid = () => alive.current && owner === pool.current && context === sequence.current && !controller.signal.aborted;
     try {
-      if (next === "grid") await ensureMedia(pageProjects(manifest.projects, page).map((project) => project.images[0]));
-      if (!alive.current || owner !== pool.current) return;
-      const completed = await move(position, next === "grid" ? 1 : 0);
-      if (completed && alive.current && owner === pool.current) { if (dragged) suppressClick.current = Date.now() + 350; setMode(next); phase.current = "idle"; setMoving(false); }
-    } catch (failure) { if (alive.current && owner === pool.current) { if (dragged) suppressClick.current = Date.now() + 350; position.set(mode === "grid" ? 1 : 0); setTargetMode(mode); setError(errorMessage(failure)); phase.current = "idle"; setMoving(false); } }
-  }, [manifest, mode, page, ensureMedia, move, position]);
+      const memory = getPrivateNotebookMemory(sessionEpoch, next.id), nextPage = Math.min(memory.gridPage, pageCount(sectionProjects(next)) - 1);
+      let prepared: PrivateBookView | null = null, chosenId = "", entry = { page: 0, autoOpen: false };
+      if (nextIndex !== sectionIndex && next.kind === "grid") await ensureMedia(pageProjects(next.projects, nextPage).map((project) => project.images[0]));
+      if (nextIndex !== sectionIndex && next.kind === "notebook") {
+        const chosen = next.notebooks.find((book) => book.id === memory.selectedId) ?? next.notebooks[0];
+        if (chosen) {
+          const assets = await ensureMedia(chosen.pages); if (!valid()) return;
+          const cached = sectionBooksRef.current.get(next.id);
+          prepared = cached && cached.book.id === toViewerBook(manifest, {}, chosen).book.id && cached.book.title === chosen.title && cached.book.page_format === chosen.format && cached.pages.length === chosen.pages.length && cached.pages.every((page, index) => page.storage_path === chosen.pages[index]) ? cached : toViewerBook(manifest, assets, chosen);
+          chosenId = chosen.id; entry = bookDeckEntry(memory.pages, chosen.id, chosen.pages.length);
+          await prepareBookDeckPages(prepared.pages, entry.page, controller.signal); if (!valid()) return;
+          const ready = prepared.pages.length && (cached !== prepared || !readyBooks.current.has(prepared.book.id)) ? waitNotebookReadyRef.current?.(prepared.book.id, controller.signal) : Promise.resolve(true);
+          const view = prepared; flushSync(() => setSectionBooks((current) => new Map(current).set(next.id, view)));
+          if (!await ready) { if (valid()) throw new Error("La sezione sta ancora preparando il notebook. Riprova: la sezione corrente resta aperta."); return; }
+          if (!valid()) return;
+        }
+      }
+      if (!valid()) return;
+      const completed = await move(position, nextIndex);
+      if (completed && valid()) {
+        if (dragged) suppressClick.current = Date.now() + 350;
+        if (nextIndex !== sectionIndex) flushSync(() => {
+          activeSectionId.current = next.id; notebookMemory.current = memory; pageMemory.current = memory.pages;
+          if (chosenId) { memory.selectedId = chosenId; memory.pages[chosenId] = entry.page; }
+          selectedNotebook.current = chosenId; setSelectedNotebookId(chosenId); memory.gridPage = nextPage;
+          previousPage.current = nextPage; pageProgress.set(0); setPage(nextPage); setViewer(prepared); setSectionIndex(nextIndex); setNotebookListOpen(false);
+          setReadyNotebookBookId(prepared?.pages.length ? prepared.book.id : null); setNotebookStage("is-visible"); setAutoOpenBookId(entry.autoOpen ? prepared?.book.id ?? null : null);
+        });
+      } else if (valid()) position.set(sectionIndex);
+    } catch (failure) { if (valid()) { position.set(sectionIndex); setTargetSectionIndex(sectionIndex); setError(errorMessage(failure)); } }
+    finally { controller.abort(); if (notebookAbort.current === controller) notebookAbort.current = null; if (alive.current && owner === pool.current && context === sequence.current) { phase.current = "idle"; setMoving(false); } }
+  }, [manifest, sections, sectionIndex, sessionEpoch, ensureMedia, move, position, pageProgress]);
   const nextPage = useCallback(async (delta: number) => {
-    if (!manifest || mode !== "grid" || (phase.current !== "idle" && phase.current !== "drag") || selectedRef.current) return;
+    if (routeLeaving.current || !manifest || mode !== "grid" || (phase.current !== "idle" && phase.current !== "drag") || selectedRef.current) return;
     const dragged = phase.current === "drag";
     const next = Math.max(0, Math.min(count - 1, page + delta));
     phase.current = "page"; setMoving(true);
     const owner = pool.current;
     try {
-      if (next !== page) await ensureMedia(pageProjects(manifest.projects, next).map((project) => project.images[0]));
-      if (!alive.current || owner !== pool.current) return;
+      if (next !== page) await ensureMedia(pageProjects(projects, next).map((project) => project.images[0]));
+      if (!alive.current || owner !== pool.current || routeLeaving.current) return;
       const completed = await move(pageProgress, next === page ? 0 : next > page ? -1 : 1);
-      if (completed && alive.current && owner === pool.current) { if (dragged) suppressClick.current = Date.now() + 350; setPage(next); phase.current = "idle"; setMoving(false); }
+      if (completed && alive.current && owner === pool.current) { if (dragged) suppressClick.current = Date.now() + 350; notebookMemory.current.gridPage = next; setPage(next); phase.current = "idle"; setMoving(false); }
     } catch (failure) { if (alive.current && owner === pool.current) { if (dragged) suppressClick.current = Date.now() + 350; pageProgress.set(0); setError(errorMessage(failure)); phase.current = "idle"; setMoving(false); } }
-  }, [manifest, mode, count, page, ensureMedia, move, pageProgress]);
+  }, [manifest, mode, projects, count, page, ensureMedia, move, pageProgress]);
   const closeNotebookList = useCallback(() => {
     setNotebookListOpen(false);
   }, []);
@@ -260,7 +322,9 @@ export default function PrivatePortfolio() {
     const choice = notebookChoicesRef.current.find((entry) => entry.book.id === bookId);
     if (choice) pageMemory.current[choice.notebook.id] = value;
   }, []);
+  const disposeNotebook = useCallback((bookId: string) => { readyBooks.current.delete(bookId); }, []);
   const handleNotebookReady = useCallback((bookId: string) => {
+    readyBooks.current.add(bookId);
     if (activeViewer.current?.book.id === bookId) setReadyNotebookBookId(bookId);
     if (notebookReady.current?.id === bookId) notebookReady.current.finish(true);
   }, []);
@@ -271,9 +335,10 @@ export default function PrivatePortfolio() {
     notebookReady.current?.finish(false); notebookReady.current = { id: bookId, finish };
     signal.addEventListener("abort", cancel, { once: true }); if (signal.aborted) cancel();
   }), []);
+  waitNotebookReadyRef.current = waitNotebookReady;
   const selectNotebook = useCallback(async (id: string, requestedDirection?: BookDeckDirection) => {
-    if (!manifest || (phase.current !== "idle" && phase.current !== "notebook")) return;
-    const next = getPortfolioNotebooks(manifest).find((book) => book.id === id);
+    if (routeLeaving.current || !manifest || loading || (phase.current !== "idle" && phase.current !== "notebook")) return;
+    const next = sectionNotebooks(getPortfolioSections(manifest)[sectionIndex]).find((book) => book.id === id);
     if (!next) return;
     if (phase.current === "notebook") { if (notebookLoadingId.current !== id) { pendingNotebook.current = { id, direction: requestedDirection }; notebookAbort.current?.abort(); } setNotebookListOpen(false); return; }
     if (id === selectedNotebook.current) { setNotebookListOpen(false); return; }
@@ -300,6 +365,7 @@ export default function PrivatePortfolio() {
       }
       flushSync(() => {
         selectedNotebook.current = id; notebookMemory.current.selectedId = id; setSelectedNotebookId(id); setViewer(prepared); pageMemory.current[id] = entry.page;
+        setSectionBooks((current) => new Map(current).set(activeSectionId.current, prepared));
         setIncomingNotebook(null); setReadyNotebookBookId(incomingReady ? prepared.book.id : null); setNotebookStage(incomingReady ? "is-visible" : "is-outside"); setAutoOpenBookId(entry.autoOpen ? prepared.book.id : null);
       });
       committed = true;
@@ -315,13 +381,13 @@ export default function PrivatePortfolio() {
         if (queued && queued.id !== selectedNotebook.current) void Promise.resolve().then(() => { if (alive.current && owner === pool.current && phase.current === "idle") void selectNotebookRef.current?.(queued.id, queued.direction); });
       }
     }
-  }, [manifest, ensureMedia, notebookChoices, waitNotebookReady, trackPrivate]);
+  }, [manifest, loading, sectionIndex, ensureMedia, notebookChoices, waitNotebookReady, trackPrivate]);
   selectNotebookRef.current = selectNotebook;
   const gesture = useRef<{ id: number; x: number; y: number; axis: "x" | "y" | null; kind: string; touchId: number | null; owner: HTMLElement } | null>(null);
   const nativeBlock = useRef<{ kind: string; touchId: number | null } | null>(null);
   const nativeReleaseTimer = useRef<number | null>(null);
   const start = (event: PointerEvent<HTMLElement>) => {
-    if (phase.current !== "idle" || selectedRef.current || notebookListOpen || loading || !event.isPrimary || event.button !== 0 || bookInteractionOpen()) return;
+    if (routeLeaving.current || phase.current !== "idle" || selectedRef.current || notebookListOpen || loading || !event.isPrimary || event.button !== 0 || bookInteractionOpen()) return;
     const target = event.target as Element;
     if (target.closest(excludedTarget) || (target.closest("button") && !target.closest(".private-project-preview"))) return;
     // Observe without claiming: page taps / double-taps / horizontal folds keep
@@ -375,8 +441,8 @@ export default function PrivatePortfolio() {
       if (!current.axis) return;
       event.preventDefault(); event.stopImmediatePropagation();
       if (current.axis === "y") {
-        const value = (mode === "book" ? 0 : 1) - dy / Math.max(1, currentSize.current.h);
-        position.set(value < 0 ? value * .18 : value > 1 ? 1 + (value - 1) * .18 : value);
+        const value = sectionIndex - dy / Math.max(1, currentSize.current.h), last = Math.max(0, sections.length - 1);
+        position.set(value < 0 ? value * .18 : value > last ? last + (value - last) * .18 : value);
       }
       else {
         const boundary = (page === 0 && dx > 0) || (page === count - 1 && dx < 0);
@@ -395,9 +461,9 @@ export default function PrivatePortfolio() {
       // Pointerup precedes its compatibility touchend/mouseup. Keep that one
       // owned stream blocked through the end, with a bounded missing-end fallback.
       if (nativeBlock.current) nativeReleaseTimer.current = window.setTimeout(releaseNative, 500);
-      if (event.type !== "pointercancel" && current.axis === "y" && ((mode === "book" && dy < -75) || (mode === "grid" && dy > 75))) { void show(mode === "book" ? "grid" : "book"); return; }
+      if (event.type !== "pointercancel" && current.axis === "y" && Math.abs(dy) > 75) { void show(sectionIndex + (dy < 0 ? 1 : -1)); return; }
       if (event.type !== "pointercancel" && current.axis === "x" && Math.abs(dx) > Math.max(48, currentSize.current.w * .12)) { void nextPage(dx < 0 ? 1 : -1); return; }
-      void move(current.axis === "x" ? pageProgress : position, current.axis === "x" ? 0 : mode === "book" ? 0 : 1).then(() => { if (alive.current) { suppressClick.current = Date.now() + 350; phase.current = "idle"; setMoving(false); } });
+      void move(current.axis === "x" ? pageProgress : position, current.axis === "x" ? 0 : sectionIndex).then(() => { if (alive.current) { suppressClick.current = Date.now() + 350; phase.current = "idle"; setMoving(false); } });
     };
     const cancel = () => {
       const current = gesture.current;
@@ -405,27 +471,52 @@ export default function PrivatePortfolio() {
       try { if (current?.owner?.hasPointerCapture(current.id)) current.owner.releasePointerCapture(current.id); } catch { /* Contact already ended. */ }
       releaseNative();
       if (phase.current !== "drag") return;
-      animation.current?.stop(); position.set(mode === "book" ? 0 : 1); pageProgress.set(0); phase.current = "idle"; if (alive.current) setMoving(false);
+      animation.current?.stop(); position.set(sectionIndex); pageProgress.set(0); phase.current = "idle"; if (alive.current) setMoving(false);
     };
     const hidden = () => { if (document.hidden) cancel(); };
     const compatibilityEvents = ["mousemove", "mouseup", "touchmove", "touchend", "touchcancel"];
     compatibilityEvents.forEach((name) => window.addEventListener(name, blockNative, { passive: false, capture: true }));
     window.addEventListener("pointermove", pointerMove, { passive: false, capture: true }); window.addEventListener("pointerup", finish, true); window.addEventListener("pointercancel", finish, true);
     window.addEventListener("blur", cancel); document.addEventListener("visibilitychange", hidden);
-    return () => { cancel(); compatibilityEvents.forEach((name) => window.removeEventListener(name, blockNative, true)); window.removeEventListener("pointermove", pointerMove, true); window.removeEventListener("pointerup", finish, true); window.removeEventListener("pointercancel", finish, true); window.removeEventListener("blur", cancel); document.removeEventListener("visibilitychange", hidden); };
-  }, [mode, page, count, position, pageProgress, show, nextPage, move, viewer]);
+    window.addEventListener("portfolio:before-exit", cancel);
+    return () => { cancel(); compatibilityEvents.forEach((name) => window.removeEventListener(name, blockNative, true)); window.removeEventListener("pointermove", pointerMove, true); window.removeEventListener("pointerup", finish, true); window.removeEventListener("pointercancel", finish, true); window.removeEventListener("blur", cancel); window.removeEventListener("portfolio:before-exit", cancel); document.removeEventListener("visibilitychange", hidden); };
+  }, [mode, sectionIndex, sections.length, page, count, position, pageProgress, show, nextPage, move, viewer, notebookListOpen]);
+  useEffect(() => {
+    const prepareExit = (event: Event) => {
+      const request = (event as CustomEvent<{ pathname?: string; waitUntil: (promise: Promise<unknown>) => void }>).detail;
+      if (request?.pathname !== "/portfolio") return;
+      const epoch = ++routeExitEpoch.current;
+      routeLeaving.current = true; pendingNotebook.current = null;
+      notebookAbort.current?.abort(); notebookReady.current?.finish(false); animation.current?.stop();
+      const preparation = Promise.resolve().then(async () => {
+        await deckRef.current?.reset();
+        if (!alive.current || epoch !== routeExitEpoch.current || !routeLeaving.current) return;
+        // The route coordinator must see a settled, non-inert active pane,
+        // including an empty notebook/grid, before it measures its outro.
+        flushSync(() => {
+          phase.current = "idle"; position.set(sectionIndex); pageProgress.set(0);
+          setMoving(false); setNotebookBusy(false); setIncomingNotebook(null); setNotebookListOpen(false); setToolbarVisible(false);
+        });
+      });
+      request.waitUntil(preparation);
+    };
+    const cancelExit = () => { routeExitEpoch.current++; routeLeaving.current = false; };
+    window.addEventListener("portfolio:before-exit", prepareExit); window.addEventListener("portfolio:before-exit-cancel", cancelExit);
+    return () => { cancelExit(); window.removeEventListener("portfolio:before-exit", prepareExit); window.removeEventListener("portfolio:before-exit-cancel", cancelExit); };
+  }, [sectionIndex, position, pageProgress]);
   useEffect(() => {
     const key = (event: KeyboardEvent) => {
+      if (routeLeaving.current) return;
       if (event.key === "Escape" && notebookListOpen) { event.preventDefault(); closeNotebookList(); return; }
       if (editing || notebookListOpen || (event.target as Element | null)?.closest(excludedTarget) || bookInteractionOpen()) return;
       if (event.key === "Escape" && selectedRef.current) { event.preventDefault(); setDetailOpen(false); return; }
       if (selectedRef.current || phase.current !== "idle" || loading) return;
-      if (event.key === "ArrowDown" && mode === "book") { event.preventDefault(); void show("grid"); }
-      else if (event.key === "ArrowUp" && mode === "grid") { event.preventDefault(); void show("book"); }
+      if (event.key === "ArrowDown") { event.preventDefault(); void show(sectionIndex + 1); }
+      else if (event.key === "ArrowUp") { event.preventDefault(); void show(sectionIndex - 1); }
       else if (mode === "grid" && (event.key === "ArrowRight" || event.key === "ArrowLeft")) { event.preventDefault(); void nextPage(event.key === "ArrowRight" ? 1 : -1); }
     };
     window.addEventListener("keydown", key); return () => window.removeEventListener("keydown", key);
-  }, [editing, notebookListOpen, loading, mode, show, nextPage, closeNotebookList]);
+  }, [editing, notebookListOpen, loading, mode, sectionIndex, show, nextPage, closeNotebookList]);
   useEffect(() => {
     if (!detailOpen || !dialog.current || editing) return;
     dialog.current.focus();
@@ -440,45 +531,58 @@ export default function PrivatePortfolio() {
     window.addEventListener("keydown", trap); return () => window.removeEventListener("keydown", trap);
   }, [detailOpen, editing]);
   const openProject = (project: PortfolioProject, button: HTMLButtonElement) => {
-    if (phase.current !== "idle" || Date.now() < suppressClick.current) return;
+    if (routeLeaving.current || phase.current !== "idle" || Date.now() < suppressClick.current) return;
     const image = button.closest(".private-project-preview")?.querySelector("img");
     setDetailRatio(image?.naturalWidth && image.naturalHeight ? image.naturalWidth / image.naturalHeight : 1);
     restoreFocus.current = button; setSelectedId(project.id); setDetailOpen(true);
     trackPrivate("project_open");
   };
-  const deckChoice = (id: string): BookDeckChoice | null => {
-    const choice = notebookChoices.find((entry) => entry.notebook.id === id);
+  const deckChoice = (id: string, ownerSection = section): BookDeckChoice | null => {
+    const notebook = sectionNotebooks(ownerSection).find((entry) => entry.id === id);
+    const choice = notebook && manifest ? { notebook, book: toViewerBook(manifest, {}, notebook).book } : undefined;
     if (!choice) return null;
-    const entry = bookDeckEntry(pageMemory.current, id, choice.notebook.pages.length);
+    const memory = getPrivateNotebookMemory(sessionEpoch, ownerSection?.id ?? activeSectionId.current);
+    const entry = bookDeckEntry(memory.pages, id, choice.notebook.pages.length);
     return { book: choice.book, previewUrls: [entry.page, entry.page + 1].map((index) => urls[choice.notebook.pages[index]]).filter(Boolean), edgeUrl: urls[choice.notebook.pages[0]] };
   };
-  const activeNotebookIndex = notebookChoices.findIndex((entry) => entry.notebook.id === selectedNotebookId);
-  const notebookViewer = (view: PrivateBookView, initialPage: number, autoOpen = false) => <BookDeckViewer
+  const notebookViewer = (view: PrivateBookView, initialPage: number, autoOpen = false) => <BookLifetime key={JSON.stringify([view.book.id, view.book.page_format, view.pages.map((page) => page.storage_path)])} bookId={view.book.id} onDispose={disposeNotebook}><BookDeckViewer
     book={view.book} pages={view.pages} initialPage={initialPage}
     onBookPageChange={handleBookPageChange} onReady={handleNotebookReady}
     autoOpenOnActivate={autoOpen && readyNotebookBookId === view.book.id}
     controlsActive={view.book.id === viewer?.book.id && mode === "book" && (!moving || notebookBusy) && !selectedId && toolbarVisible}
     onList={() => setNotebookListOpen((open) => !open)} listExpanded={notebookListOpen}
-    listControls="private-notebook-list" listLabel="Scegli un notebook del Portfolio" bookMotionClassName={view.book.id === viewer?.book.id ? notebookStage : "is-visible"} />;
+    listControls="private-notebook-list" listLabel="Scegli un notebook del Portfolio" bookMotionClassName={view.book.id === viewer?.book.id ? notebookStage : "is-visible"} /></BookLifetime>;
   const notebookList = <BookLibraryPanel id="private-notebook-list" open={notebookListOpen} loading={loading} scrollRef={notebookScroll} selectedId={selectedNotebookId} onSelect={(id) => void selectNotebook(id)} onClose={closeNotebookList} emptyMessage="Nessun notebook privato configurato." books={notebooks.map((notebook) => ({ id: notebook.id, title: notebook.title, preview: { cover: urls[notebook.pages[0]] ? { src: urls[notebook.pages[0]] } : null, lastPage: urls[notebook.pages[notebook.pages.length - 1]] ? { src: urls[notebook.pages[notebook.pages.length - 1]] } : null } }))} />;
   if (!PORTFOLIO_ENABLED || !unlocked) return <Navigate to="/" replace />;
   return <main ref={root} className="private-portfolio-page public-book-shell is-sketches" style={{ touchAction: notebookListOpen ? "pan-y" : "none" }} onPointerDownCapture={start} onTouchStartCapture={rememberTouch} tabIndex={0} aria-label="Portfolio" aria-describedby="private-portfolio-gestures">
     <style>{libraryStyles}</style>
-    <SectionNavigation section="portfolio" title="Portfolio" onIndex={() => navigate("/")} onList={!viewer?.pages.length ? () => setNotebookListOpen((open) => !open) : undefined} listExpanded={notebookListOpen} listControls="private-notebook-list" listLabel="Scegli un notebook del Portfolio" />
+    <SectionNavigation section="portfolio" title={section?.title || "Portfolio"} onIndex={() => navigate("/")} onList={section?.kind === "notebook" && !viewer?.pages.length ? () => setNotebookListOpen((open) => !open) : undefined} listExpanded={notebookListOpen} listControls="private-notebook-list" listLabel="Scegli un notebook del Portfolio" />
     {notebookList}
-    <p id="private-portfolio-gestures" className="sr-only">Trascina verso l’alto per i progetti e verso il basso per il quaderno. Nei progetti trascina lateralmente per cambiare pagina. Tastiera: freccia giù per i progetti, freccia su per il quaderno, frecce destra e sinistra per le pagine.</p>
+    <p id="private-portfolio-gestures" className="sr-only">Trascina verso l’alto per la sezione successiva e verso il basso per la precedente. Nelle griglie trascina lateralmente per cambiare pagina. Tastiera: freccia giù per la sezione successiva, freccia su per la precedente, frecce destra e sinistra per le pagine.</p>
+    <div className="private-route-content" data-blossom data-private-route-content style={{ position: "absolute", inset: 0 }}>
     {!manifest ? <div className="private-status" role={error ? "alert" : "status"}>{error || "Caricamento…"}{error && <button type="button" onClick={() => setRevision((value) => value + 1)}>riprova</button>}</div> : <>
       {error && <div className="private-load-error" role="alert">{error}<button type="button" onClick={() => setRevision((value) => value + 1)}>riprova</button></div>}
-      <motion.div ref={bookPanel} className="private-book-panel" style={{ y: bookY, pointerEvents: mode === "book" && !moving && !selectedId ? "auto" : "none" }} aria-hidden={mode !== "book" || !!selectedId} onAnimationEnd={(event) => { if (event.animationName === "public-book-blossom" && event.target instanceof Element && event.target.classList.contains("public-book-stage") && event.target.closest<HTMLElement>("[data-book-deck-id]")?.dataset.bookDeckId === activeViewer.current?.book.id) setNotebookStage("is-visible"); }}>
-        {viewer && viewer.pages.length ? <BookDeckViewport ref={deckRef} active={deckChoice(selectedNotebookId) ?? { book: viewer.book, previewUrls: [] }} previous={deckChoice(notebookChoices[activeNotebookIndex - 1]?.notebook.id ?? "")} next={deckChoice(notebookChoices[activeNotebookIndex + 1]?.notebook.id ?? "")} disabled={mode !== "book" || moving || notebookListOpen || !!selectedId} locked={notebookBusy} incoming={incomingNotebook ? { choice: deckChoice(incomingNotebook.id) ?? { book: incomingNotebook.view.book, previewUrls: [] }, direction: incomingNotebook.direction, content: notebookViewer(incomingNotebook.view, incomingNotebook.page) } : null} onSelect={(book, direction) => { const choice = notebookChoices.find((entry) => entry.book.id === book.id); if (choice) void selectNotebook(choice.notebook.id, direction); }}>
-          {notebookViewer(viewer, bookDeckEntry(pageMemory.current, selectedNotebookId, viewer.pages.length).page, autoOpenBookId === viewer.book.id && !notebookBusy && !notebookListOpen && mode === "book")}
-        </BookDeckViewport> : <p className="private-status">Nessun notebook configurato</p>}
-      </motion.div>
-      <motion.div ref={gridPanel} className="private-grid-panel" style={{ y: gridY, pointerEvents: mode === "grid" && !moving && !selectedId ? "auto" : "none" }} aria-hidden={mode !== "grid" || !!selectedId}>
-        {[page - 1, page, page + 1].filter((value) => value >= 0 && value < count).map((value) => <GridPane key={value} projects={pageProjects(manifest.projects, value)} urls={urls} active={value === page && mode === "grid" && !moving && !selectedId} offset={value - page} progress={pageProgress} promoting={promoting} blossoming={mode === "grid" || targetMode === "grid"} reduced={reduced} onOpen={openProject} />)}
-        {!manifest.projects.length && <p className="private-status">Nessun progetto configurato</p>}
-        <div className="private-pagination" role="status" aria-live="polite" aria-label={`Pagina ${page + 1} di ${count}`}>{page + 1} / {count}</div>
-      </motion.div>
+      {sections.length === 0 && <p className="private-status">Nessuna sezione configurata.</p>}
+      {sections.map((entry, index) => {
+        if (Math.abs(index - sectionIndex) > 1 && index !== targetSectionIndex) return null;
+        const active = index === sectionIndex, memory = getPrivateNotebookMemory(sessionEpoch, entry.id);
+        const currentPage = active ? page : Math.min(memory.gridPage, pageCount(sectionProjects(entry)) - 1);
+        const books = sectionNotebooks(entry), chosen = books.find((book) => book.id === (active ? selectedNotebookId : memory.selectedId)) ?? books[0], selected = chosen?.id ?? "";
+        const selectedIndex = books.findIndex((book) => book.id === selected);
+        const cached = active ? viewer : sectionBooks.get(entry.id);
+        const snapshot = cached && chosen && cached.book.id === toViewerBook(manifest, {}, chosen).book.id && cached.book.title === chosen.title && cached.book.page_format === chosen.format && cached.pages.length === chosen.pages.length && cached.pages.every((page, index) => page.storage_path === chosen.pages[index]) ? cached : null;
+        return <SectionPane key={entry.id} index={index} active={active && !selectedId} locked={moving || loading} progress={position}>
+          {entry.kind === "notebook" ? <motion.div ref={active ? bookPanel : undefined} className="private-book-panel" onAnimationEnd={(event) => { if (active && event.animationName === "public-book-blossom" && event.target instanceof Element && event.target.classList.contains("public-book-stage") && event.target.closest<HTMLElement>("[data-book-deck-id]")?.dataset.bookDeckId === activeViewer.current?.book.id) setNotebookStage("is-visible"); }}>
+            {snapshot?.pages.length ? <BookDeckViewport ref={active ? deckRef : undefined} active={deckChoice(selected, entry) ?? { book: snapshot.book, previewUrls: [] }} previous={deckChoice(books[selectedIndex - 1]?.id ?? "", entry)} next={deckChoice(books[selectedIndex + 1]?.id ?? "", entry)} disabled={!active || moving || notebookListOpen || !!selectedId} locked={active && notebookBusy} incoming={active && incomingNotebook ? { choice: deckChoice(incomingNotebook.id, entry) ?? { book: incomingNotebook.view.book, previewUrls: [] }, direction: incomingNotebook.direction, content: notebookViewer(incomingNotebook.view, incomingNotebook.page) } : null} onSelect={(book, direction) => { const choice = notebookChoices.find((item) => item.book.id === book.id); if (choice) void selectNotebook(choice.notebook.id, direction); }}>
+              {notebookViewer(snapshot, bookDeckEntry(memory.pages, selected, snapshot.pages.length).page, active && autoOpenBookId === snapshot.book.id && !notebookBusy && !notebookListOpen)}
+            </BookDeckViewport> : <p className="private-status">{active ? "Nessun notebook configurato" : "…"}</p>}
+          </motion.div> : <motion.div ref={active ? gridPanel : undefined} className="private-grid-panel">
+            {[currentPage - 1, currentPage, currentPage + 1].filter((value) => value >= 0 && value < pageCount(entry.projects)).map((value) => <GridPane key={value} projects={pageProjects(entry.projects, value)} urls={urls} active={active && value === currentPage && !moving && !selectedId} offset={value - currentPage} progress={active ? pageProgress : idlePageProgress} promoting={active && promoting} blossoming={active || targetSectionIndex === index} reduced={reduced} onOpen={openProject} />)}
+            {!entry.projects.length && <p className="private-status">Nessun progetto configurato</p>}
+            <div className="private-pagination" role="status" aria-live="polite" aria-label={`Pagina ${currentPage + 1} di ${pageCount(entry.projects)}`}>{currentPage + 1} / {pageCount(entry.projects)}</div>
+          </motion.div>}
+        </SectionPane>;
+      })}
       {notebookError && <div className="private-load-error" role="alert">{notebookError}</div>}
       <AnimatePresence onExitComplete={() => { setSelectedId(null); setEditing(false); restoreFocus.current?.focus(); }}>
         {detail && detailOpen && <motion.div ref={dialog} key={detail.id} className="private-detail" role="dialog" aria-modal="true" aria-label={detail.title} tabIndex={-1} initial={{ scale: .92 }} animate={{ scale: 1 }} exit={{ scale: 0 }} transition={transition}>
@@ -489,7 +593,7 @@ export default function PrivatePortfolio() {
               {urls[detail.images[0]] && <DecodedImage src={urls[detail.images[0]]} alt={detail.title} draggable={false} onLoad={(event) => { const image = event.currentTarget; if (image.naturalWidth && image.naturalHeight) setDetailRatio(image.naturalWidth / image.naturalHeight); }} />}
             </ArtworkImageCarousel>
           </div>
-          <div className="private-detail-copy"><h1>{detail.title}</h1><p>{detail.description}</p></div>
+          <div className="private-detail-copy"><h1>{detail.title}</h1><p>{detail.description}</p>{detail.year !== undefined && <p>{detail.year}</p>}</div>
           {(detailLoading || detailError) && <div className="private-detail-feedback" role={detailError ? "alert" : "status"}>{detailError || "Caricamento immagini…"}{detailError && <button type="button" onClick={() => setDetailRevision((value) => value + 1)}>riprova</button>}</div>}
         </motion.div>}
       </AnimatePresence>
@@ -498,12 +602,13 @@ export default function PrivatePortfolio() {
         savingRef.current = true; setSaving(true);
         const owner = pool.current;
         try {
-          const next = { ...manifest, projects: manifest.projects.map((item) => item.id === project.id ? project : item) };
+          const next = updateSectionProject(manifest, activeSectionId.current, project);
           await savePortfolio(next);
           await ensureMedia(project.images);
           if (alive.current && owner === pool.current) { setManifest(next); setEditing(false); }
         } finally { savingRef.current = false; if (alive.current) setSaving(false); }
       }} /><span className="private-note" role="status">{saving ? "Salvataggio…" : ""}</span></ProjectModal>}
     </>}
+    </div>
   </main>;
 }

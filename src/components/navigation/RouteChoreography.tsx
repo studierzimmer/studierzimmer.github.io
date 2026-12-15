@@ -65,6 +65,7 @@ export default function RouteChoreography({ children }: { children: (location: L
     const pending: Promise<unknown>[] = [];
     const animations: Animation[] = [];
     const root = stage.current;
+    const privatePortfolio = displayLocation.pathname === "/portfolio";
     const selectedMenu = homeRoute(displayLocation.pathname) ? root?.querySelector<HTMLElement>(".portfolio-menu[data-selected-menu]") : null;
     const exitFrames: Keyframe[] = [
       { scale: "1", offset: 0 }, { scale: ".994", offset: .09 }, { scale: "1.018", offset: .2 },
@@ -90,10 +91,13 @@ export default function RouteChoreography({ children }: { children: (location: L
     const candidates = root ? [...root.querySelectorAll<HTMLElement>("[data-blossom], .public-book-stage:not(.is-leaving):not(.is-outside), .public-book-meta:not(.is-leaving):not(.is-outside)")] : [];
     const visible = candidates.filter((element) => {
       const rect = element.getBoundingClientRect();
-      return !selectedMenu?.contains(element) && rect.width > 0 && rect.height > 0 && rect.bottom > 0 && rect.top < window.innerHeight && !element.closest('[aria-hidden="true"], [inert]');
+      return !selectedMenu?.contains(element) && rect.width > 0 && rect.height > 0 && rect.bottom > 0 && rect.top < window.innerHeight && !element.closest('[aria-hidden="true"], [inert]')
+        && (!privatePortfolio || !element.parentElement?.closest("[data-private-route-content]"));
     });
     visible.forEach((element, index) => {
-      fold(element, 760, Math.min(280, (visible.length - index - 1) * 36));
+      // Private panes include every tile/empty state/book as one coherent
+      // group. Let the shared text header finish sliding away first.
+      fold(element, 760, (privatePortfolio ? 760 : 0) + Math.min(280, (visible.length - index - 1) * 36));
     });
     // Text navigation slides right, outside the scale-only blossom candidates.
     const navigation = root ? [...root.querySelectorAll<HTMLElement>("[data-section-navigation-exit]")] : [];

@@ -159,7 +159,7 @@ const DisplayedViewport = ({ location }: { location: Location }) => {
           <Route path="/bio" element={<Bio />} />
           <Route path="/portfolio" element={<PrivatePortfolio />} />
           <Route path="/artworks" element={<Artworks />} />
-          <Route path="/fashion" element={<Navigate to="/fashionandjewelry" replace />} />
+          <Route path="/fashion" element={<Navigate to="/private" replace />} />
           <Route path="/featured-in" element={<Artworks featuredOnly />} />
           <Route path="/navigate" element={<Index />} />
           <Route path="/archive" element={<Menu />} />
@@ -170,8 +170,8 @@ const DisplayedViewport = ({ location }: { location: Location }) => {
           <Route path="/admin" element={<AdminRoute />} />
           <Route path="/3d" element={<WatchRoute />} />
           <Route path="/horlogerie" element={<WatchRoute category="horlogerie" />} />
-          <Route path="/fashionandjewelry" element={<Artworks jewelryOnly />} />
-          <Route path="/jewelry" element={<Navigate to="/fashionandjewelry" replace />} />
+          <Route path="/fashionandjewelry" element={<Navigate to="/private" replace />} />
+          <Route path="/jewelry" element={<Navigate to="/private" replace />} />
           <Route path="/models" element={<WatchRoute category="models" />} />
 
           <Route path="/notebooks" element={<PublicBooksRoute />} />

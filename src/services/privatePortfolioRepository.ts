@@ -1,4 +1,3 @@
-import { createClient } from "@supabase/supabase-js";
 import { supabase, supabaseConfigured } from "@/lib/supabase";
 import { automaticAnalyticsTrafficExclusion } from "@/lib/analyticsTrafficExclusion";
 import type { Book, BookPage, BookPageFormat } from "@/types/books";
@@ -12,9 +11,10 @@ const TOKEN_KEY = "sz:private-portfolio:session:v1";
 const DEMO_ADMIN_KEY = "sz:private-portfolio:demo-admin:v1";
 const PRIVATE_PATH = /^media\/[a-f0-9-]{36}\.(jpg|png|webp)$/;
 
-export interface PortfolioProject { id: string; title: string; description: string; images: string[] }
+export interface PortfolioProject { id: string; title: string; description: string; images: string[]; year?: number }
 export interface PortfolioNotebook { id: string; title: string; format: BookPageFormat; pages: string[] }
-export interface PortfolioManifest { book: { title: string; format: BookPageFormat; pages: string[] }; notebooks?: PortfolioNotebook[]; projects: PortfolioProject[] }
+export type PortfolioSection = { id: string; title: string; kind: "notebook"; notebooks: PortfolioNotebook[] } | { id: string; title: string; kind: "grid"; projects: PortfolioProject[] };
+export interface PortfolioManifest { book: { title: string; format: BookPageFormat; pages: string[] }; notebooks?: PortfolioNotebook[]; projects: PortfolioProject[]; sections?: PortfolioSection[] }
 interface Session { token: string; expires_at: string }
 export const EMPTY_PORTFOLIO: PortfolioManifest = { book: { title: "Portfolio", format: "a4_long_edge", pages: [] }, projects: [] };
 
@@ -22,6 +22,27 @@ export const EMPTY_PORTFOLIO: PortfolioManifest = { book: { title: "Portfolio", 
 export function getPortfolioNotebooks(manifest: PortfolioManifest): PortfolioNotebook[] {
   const notebooks = manifest.notebooks === undefined ? [{ id: "portfolio-default", ...manifest.book }] : manifest.notebooks;
   return notebooks.map((notebook) => ({ id: notebook.id, title: notebook.title, format: notebook.format, pages: [...notebook.pages] }));
+}
+
+/** Old documents remain two sections until the owner explicitly saves changes. */
+export function getPortfolioSections(manifest: PortfolioManifest): PortfolioSection[] {
+  return manifest.sections ?? [
+    { id: "portfolio-notebooks", title: "Notebooks", kind: "notebook", notebooks: getPortfolioNotebooks(manifest) },
+    { id: "portfolio-projects", title: "Progetti", kind: "grid", projects: manifest.projects },
+  ];
+}
+/** Compatibility aliases retain the first notebook/grid for older clients. */
+export function withPortfolioSections(manifest: PortfolioManifest, sections: PortfolioSection[]): PortfolioManifest {
+  const firstNotebook = sections.find((section) => section.kind === "notebook");
+  const firstGrid = sections.find((section) => section.kind === "grid");
+  const notebooks = firstNotebook?.kind === "notebook" ? firstNotebook.notebooks : [];
+  const book = notebooks[0] ?? EMPTY_PORTFOLIO.book;
+  return { ...manifest, sections, notebooks, book: { title: book.title, format: book.format, pages: [...book.pages] }, projects: firstGrid?.kind === "grid" ? firstGrid.projects : [] };
+}
+
+export function portfolioMediaPaths(manifest: PortfolioManifest): string[] {
+  return [...getPortfolioNotebooks(manifest).flatMap((book) => book.pages), ...manifest.projects.flatMap((project) => project.images),
+    ...getPortfolioSections(manifest).flatMap((section) => section.kind === "notebook" ? section.notebooks.flatMap((book) => book.pages) : section.projects.flatMap((project) => project.images))];
 }
 
 let volatileSession: Session | null = null;
@@ -151,15 +172,43 @@ function validateManifest(value: unknown): PortfolioManifest {
       return { id: notebook.id, title: notebook.title, format: notebook.format, pages: [...notebook.pages] };
     });
   }
+  const validateProjects = (projects: PortfolioProject[]) => {
+  if (!Array.isArray(projects) || projects.length > 300) throw new Error("Troppi progetti privati.");
   const ids = new Set<string>();
-  for (const project of manifest.projects) {
+  return projects.map((project) => {
     if (!project || !boundedText(project.id, 1, 100) || ids.has(project.id) || !boundedText(project.title, 1, 200) || !boundedText(project.description, 0, 15000) ||
-      !Array.isArray(project.images) || project.images.length < 1 || project.images.length > 40 || !project.images.every(validPath)) throw new Error("Un progetto privato non è valido.");
+      !Array.isArray(project.images) || project.images.length < 1 || project.images.length > 40 || !project.images.every(validPath) ||
+      (project.year !== undefined && (!Number.isInteger(project.year) || project.year < 0 || project.year > 9999))) throw new Error("Un progetto privato non è valido.");
     ids.add(project.id);
+    return { id: project.id, title: project.title, description: project.description, images: [...project.images], ...(project.year === undefined ? {} : { year: project.year }) };
+  }); };
+  const projects = validateProjects(manifest.projects);
+  let sections: PortfolioSection[] | undefined;
+  if (manifest.sections !== undefined) {
+    if (!Array.isArray(manifest.sections) || manifest.sections.length > 50) throw new Error("Puoi inserire fino a 50 sezioni private.");
+    const sectionIds = new Set<string>();
+    const allNotebookIds = new Set<string>();
+    sections = manifest.sections.map((section) => {
+      if (!section || !boundedText(section.id, 1, 100) || sectionIds.has(section.id) || !boundedText(section.title, 1, 200)) throw new Error("Una sezione privata non è valida.");
+      sectionIds.add(section.id);
+      if (section.kind === "grid") {
+        if ("notebooks" in section) throw new Error("Una sezione non può mescolare griglia e notebook.");
+        return { id: section.id, title: section.title, kind: "grid", projects: validateProjects(section.projects) };
+      }
+      if (section.kind !== "notebook" || "projects" in section || !Array.isArray(section.notebooks) || section.notebooks.length > 50) throw new Error("Una sezione notebook non è valida.");
+      const books = section.notebooks.map((notebook) => {
+        if (!notebook || !boundedText(notebook.id, 1, 100) || allNotebookIds.has(notebook.id) || !boundedText(notebook.title, 1, 200) ||
+          !["a4_long_edge", "a4_short_edge", "square"].includes(notebook.format) || !Array.isArray(notebook.pages) || notebook.pages.length > 300 || !notebook.pages.every(validPath)) throw new Error("Un notebook privato non è valido.");
+        allNotebookIds.add(notebook.id);
+        return { id: notebook.id, title: notebook.title, format: notebook.format, pages: [...notebook.pages] };
+      });
+      return { id: section.id, title: section.title, kind: "notebook", notebooks: books };
+    });
   }
   if (new TextEncoder().encode(JSON.stringify(manifest)).length > 1000000) throw new Error("Il portfolio è troppo grande.");
   const first = notebooks === undefined ? manifest.book : notebooks[0] ?? EMPTY_PORTFOLIO.book;
-  return { book: { title: first.title, format: first.format, pages: [...first.pages] }, ...(notebooks === undefined ? {} : { notebooks }), projects: manifest.projects.map((project) => ({ id: project.id, title: project.title, description: project.description, images: [...project.images] })) };
+  const safe = { book: { title: first.title, format: first.format, pages: [...first.pages] }, ...(notebooks === undefined ? {} : { notebooks }), projects, ...(sections === undefined ? {} : { sections }) };
+  return sections === undefined ? safe : withPortfolioSections(safe, sections);
 }
 
 export async function unlockPortfolio(password: string, commit: () => boolean = () => true): Promise<boolean> {
@@ -221,21 +270,40 @@ export async function uploadPortfolioImage(file: File): Promise<string> {
   return path;
 }
 
-function guestStorage(token: string) {
+async function downloadGuestMedia(token: string, path: string, signal: AbortSignal): Promise<Blob> {
   remoteAllowed();
-  // Isolated anonymous auth state: never reuse the owner's JWT or auth storage.
-  return createClient(import.meta.env.VITE_SUPABASE_URL, import.meta.env.VITE_SUPABASE_PUBLISHABLE_KEY || import.meta.env.VITE_SUPABASE_ANON_KEY, {
-    global: { headers: { "x-portfolio-token": token }, fetch: async (input: RequestInfo | URL, options: RequestInit = {}) => {
-      const controller = new AbortController();
-      const signal = options.signal;
-      const abort = () => controller.abort();
-      if (signal?.aborted) abort(); else signal?.addEventListener("abort", abort, { once: true });
-      const timer = setTimeout(abort, 20000);
-      try { return await fetch(input, { ...options, signal: controller.signal, cache: "no-store" }); }
-      finally { clearTimeout(timer); signal?.removeEventListener("abort", abort); }
-    } },
-    auth: { persistSession: false, autoRefreshToken: false, detectSessionInUrl: false, storageKey: "sz-portfolio-guest-auth" },
-  }).storage.from(BUCKET);
+  // Storage does not forward arbitrary headers to its RLS database connection.
+  // A scoped endpoint authorizes the existing guest capability and manifest
+  // path before it reads private bytes. Never attach an owner's auth session,
+  // put capabilities in URLs, or fall back to public/signed downloads.
+  const controller = new AbortController();
+  let timedOut = false;
+  const abort = () => controller.abort();
+  if (signal.aborted) abort(); else signal.addEventListener("abort", abort, { once: true });
+  const timer = setTimeout(() => { timedOut = true; abort(); }, 20000);
+  try {
+    const base = (import.meta.env.VITE_SUPABASE_URL as string).replace(/\/+$/, "");
+    const response = await fetch(`${base}/functions/v1/portfolio-media`, {
+      method: "POST",
+      headers: { apikey: import.meta.env.VITE_SUPABASE_PUBLISHABLE_KEY || import.meta.env.VITE_SUPABASE_ANON_KEY, "Content-Type": "application/json" },
+      body: JSON.stringify({ token, path }),
+      signal: controller.signal,
+      cache: "no-store", credentials: "omit", redirect: "error", referrerPolicy: "no-referrer",
+    });
+    if (!response.ok) {
+      if (response.status === 401 || response.status === 403) throw new Error("Accesso all'immagine negato o sessione scaduta.");
+      if (response.status === 404) throw new Error("Immagine privata non disponibile.");
+      throw new Error("Caricamento dell'immagine privata non riuscito. Riprova.");
+    }
+    const type = response.headers.get("content-type")?.split(";")[0].trim().toLowerCase();
+    if (!type || !["image/jpeg", "image/png", "image/webp"].includes(type)) throw new Error("Risposta immagine privata non valida.");
+    return await response.blob();
+  } catch (error) {
+    if (timedOut && !signal.aborted) throw new Error("Il caricamento dell'immagine privata ha impiegato troppo tempo. Riprova.");
+    throw error;
+  } finally {
+    clearTimeout(timer); signal.removeEventListener("abort", abort);
+  }
 }
 
 export async function resolvePortfolioMedia(paths: string[], admin: boolean, signal?: AbortSignal): Promise<{ urls: Record<string, string>; release: () => void }> {
@@ -262,17 +330,19 @@ export async function resolvePortfolioMedia(paths: string[], admin: boolean, sig
     assertCurrent();
     if (PORTFOLIO_DEMO && !admin) {
       const manifest = await demoManifest();
-      const allowed = new Set([...getPortfolioNotebooks(manifest).flatMap((notebook) => notebook.pages), ...manifest.projects.flatMap((project) => project.images)]);
+      const allowed = new Set(portfolioMediaPaths(manifest));
       if (paths.some((path) => !allowed.has(path))) throw new Error("Immagine non autorizzata.");
     }
     if (!PORTFOLIO_DEMO) remoteAllowed();
-    const storage = PORTFOLIO_DEMO ? null : admin ? supabase.storage.from(BUCKET) : guestStorage(token!);
+    const storage = !PORTFOLIO_DEMO && admin ? supabase.storage.from(BUCKET) : null;
     const unique = [...new Set(paths)];
     for (let index = 0; index < unique.length; index += 4) {
       const batch = await Promise.allSettled(unique.slice(index, index + 4).map(async (path) => {
         assertCurrent();
         if (PORTFOLIO_DEMO && path.startsWith("local:")) { urls[path] = path.slice(6); return; }
-        const blob = PORTFOLIO_DEMO ? await readLocal<Blob>(path) : checked(await storage!.download(path, {}, { signal: downloadController.signal, cache: "no-store" }));
+        const blob = PORTFOLIO_DEMO ? await readLocal<Blob>(path) : admin
+          ? checked(await storage!.download(path, {}, { signal: downloadController.signal, cache: "no-store" }))
+          : await downloadGuestMedia(token!, path, downloadController.signal);
         assertCurrent();
         if (!(blob instanceof Blob) || !blob.size) throw new Error("Immagine non disponibile.");
         const url = URL.createObjectURL(blob); owned.add(url); urls[path] = url;

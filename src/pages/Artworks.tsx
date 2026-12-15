@@ -241,7 +241,7 @@ function GalleryView({ fashionOnly = false, featuredOnly = false, jewelryOnly = 
   const sectionTitle = (inline.editing ? inline.draft : settings).menu_items.find((item) => item.id === section)?.label || (featuredOnly ? "FEATURED IN" : jewelryOnly ? "Fashion and Jewelry" : fashionOnly ? "FASHION" : "ARTWORKS");
   const scrollKey = `studierzimmer:artwork-scroll:${jewelryOnly ? "/jewelry" : returnPath}`;
   const visibleItems = useMemo(() => {
-    const matching = [...items, ...newItems.filter((draft) => !items.some((item) => item.id === draft.id))].filter((item) => featuredOnly ? item.is_featured_in : jewelryOnly ? item.is_jewelry : fashionOnly ? item.is_fashion : !item.is_featured_in && !item.is_jewelry);
+    const matching = [...items, ...newItems.filter((draft) => !items.some((item) => item.id === draft.id))].filter((item) => item.portfolio_section_id == null && (featuredOnly ? item.is_featured_in : jewelryOnly ? item.is_jewelry : fashionOnly ? item.is_fashion : !item.is_featured_in && !item.is_jewelry));
     return featuredOnly ? matching : chronologicalArtworks(matching, manualOrder);
   }, [items, newItems, fashionOnly, featuredOnly, jewelryOnly, manualOrder]);
   const reorder = useCallback((id: string, targetId: string) => {

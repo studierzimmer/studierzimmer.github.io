@@ -379,7 +379,7 @@ function imageFieldsFixture(initial = { media_url: "", additional_images: [] }) 
 {
   const harness = hookHarness();
   const calls = { saves: [], deletes: [], confirms: 0 };
-  const items = [{ ...image, is_jewelry: true }, { ...image, id: "another-work", title: "Another work", sort_order: 40 }];
+  const items = [{ ...image, is_jewelry: true }, { ...image, id: "another-work", title: "Another work", sort_order: 40 }, { ...image, id: "private-original", title: "Private original", portfolio_section_id: "private-jewelry" }];
   const manager = compile("../src/components/admin/AdminArtworkManager.tsx", (id) => {
     if (id === "react") return harness.react;
     if (id === "react/jsx-runtime") return jsx;
@@ -393,9 +393,12 @@ function imageFieldsFixture(initial = { media_url: "", additional_images: [] }) 
     if (id === "@/services/threeDModelRepository") return { listAllThreeDModelsForAdmin: async () => [] };
     if (id.endsWith(".css")) return {};
     throw new Error(`Unexpected admin manager dependency: ${id}`);
-  }, { window: { confirm: () => { calls.confirms++; return true; }, requestAnimationFrame: (callback) => callback() } });
+  }, { window: { confirm: () => { calls.confirms++; return true; }, requestAnimationFrame: (callback) => callback() } }, (source) => source, "exports.isPublicManagedArtwork = isPublicManagedArtwork;");
   const render = () => harness.render(() => manager.default({}));
   let tree = render();
+  assert.equal(nodes(tree, (node) => node.props?.className === "admin-artwork-select").length, 2, "private canonical entries never enter the public list/reorder sequence");
+  assert.equal(manager.isPublicManagedArtwork({ ...image, portfolio_section_id: null }), true);
+  assert.equal(manager.isPublicManagedArtwork({ ...image, portfolio_section_id: "" }), false, "any non-null marker is conservatively private");
   nodes(tree, (node) => node.props?.className === "admin-artwork-select")[0].props.onClick();
   tree = render();
   const fields = nodes(tree, (node) => node.type === "ArtworkImageFields")[0];
@@ -421,14 +424,15 @@ function imageFieldsFixture(initial = { media_url: "", additional_images: [] }) 
   for (const key of ["title", "description", "year", "kind", "poster_url", "model_id", "is_fashion", "is_published", "sort_order"]) assert.equal(calls.saves[0][key], image[key], `admin image staging preserves ${key}`);
   tree = render();
   assert.equal(nodes(tree, (node) => node.type === "label" && nodeText(node) === "Fashion").length, 0, "the retired standalone Fashion control is absent without deleting legacy item data");
-  const jewelryLabel = nodes(tree, (node) => node.type === "label" && nodeText(node) === "Fashion and Jewelry")[0];
-  const jewelryInput = nodes(jewelryLabel, (node) => node.type === "input" && node.props.type === "checkbox")[0];
-  assert.equal(jewelryInput.props.checked, true);
-  jewelryInput.props.onChange({ target: { checked: false } });
-  tree = render(); nodes(tree, (node) => node.type === "form")[0].props.onSubmit({ preventDefault() {} });
+  assert.equal(nodes(tree, (node) => node.type === "label" && nodeText(node) === "Fashion and Jewelry").length, 0, "public editing can no longer create private-category entries");
+  assert.equal(nodes(tree, (node) => node.type === "a" && node.props.href === "/admin?section=portfolio").length, 1);
+  items[0] = { ...items[0], portfolio_section_id: "private-jewelry" };
+  tree = render();
+  nodes(tree, (node) => node.type === "form")[0].props.onSubmit({ preventDefault() {} });
+  nodes(tree, (node) => node.type === "button" && nodeText(node) === "DELETE WORK")[0].props.onClick();
   await flush();
-  assert.equal(calls.saves[1].is_jewelry, false, "the admin Jewelry checkbox stages and explicitly saves deselection");
-  assert.deepEqual(Array.from(calls.saves[1].additional_images), [second, third]);
+  assert.equal(calls.saves.length, 1, "a previously selected row becoming private cannot be saved from a stale draft");
+  assert.equal(calls.deletes.length, 0, "a previously selected row becoming private cannot be deleted from the public editor");
 }
 
 function carouselFixture(changes = {}, { deferSheetAnimations = false } = {}) {
@@ -669,6 +673,8 @@ function galleryFixture({ editing = false } = {}) {
     { ...image, id: "legacy-uncategorized", is_fashion: false },
     { ...image, id: "featured-only", is_featured_in: true, is_jewelry: false },
     { ...image, id: "jewelry-featured", is_jewelry: true, is_featured_in: true },
+    { ...image, id: "private-all-flags", is_jewelry: true, is_fashion: true, is_featured_in: true, portfolio_section_id: "private-jewelry" },
+    { ...image, id: "private-base", portfolio_section_id: "private-grid" },
   ];
   const settings = { menu_items: [{ id: "artworks", label: "ARTWORKS" }, { id: "jewelry", label: "Fashion and Jewelry" }, { id: "fashion", label: "FASHION" }] };
   const inline = { editing, draft: settings };
@@ -719,6 +725,9 @@ function galleryFixture({ editing = false } = {}) {
 }
 {
   const fixture = galleryFixture({ editing: true });
+  for (const props of [{}, { featuredOnly: true }, { jewelryOnly: true }, { fashionOnly: true }]) {
+    assert.ok(nodes(fixture.render(props), (node) => node.props?.item).every((node) => node.props.item.portfolio_section_id == null), "private entries stay absent from every public gallery during owner editing");
+  }
   let tree = fixture.render({ jewelryOnly: true });
   nodes(tree, (node) => node.type === "button" && node.props.className?.includes("artwork-add-inline"))[0].props.onClick();
   tree = fixture.render({ jewelryOnly: true });
@@ -740,13 +749,10 @@ function galleryFixture({ editing = false } = {}) {
     ts.forEachChild(node, visit);
   };
   visit(ast);
-  const jewelry = routes.get("/fashionandjewelry");
-  assert.equal(jewelry.tagName.getText(ast), "Artworks");
-  assert.ok(jewelry.attributes.properties.some((attribute) => attribute.name?.getText(ast) === "jewelryOnly"), "the Jewelry route opts into the artwork gallery contract");
-  for (const alias of ["/fashion", "/jewelry"]) {
+  for (const alias of ["/fashionandjewelry", "/fashion", "/jewelry"]) {
     const retired = routes.get(alias);
     assert.equal(retired.tagName.getText(ast), "Navigate", `${alias} redirects instead of exposing a duplicate standalone gallery`);
-    assert.equal(retired.attributes.properties.find((attribute) => attribute.name?.getText(ast) === "to")?.initializer?.text, "/fashionandjewelry");
+    assert.equal(retired.attributes.properties.find((attribute) => attribute.name?.getText(ast) === "to")?.initializer?.text, "/private", "every retired category enters through the private password gateway");
     assert.ok(retired.attributes.properties.some((attribute) => attribute.name?.getText(ast) === "replace"), "legacy redirects do not trap the browser Back button");
   }
   const horlogerie = routes.get("/horlogerie");
