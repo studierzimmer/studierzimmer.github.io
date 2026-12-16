@@ -1,0 +1,1 @@
+import{r as t}from"./react-core-Dk0zBmTC.js";import{u as s}from"./react-three-COvyFNem.js";import"./three-wDK9OnA6.js";import"./postprocessing-kWA2usdP.js";function f({onProgress:r}){const{progress:o}=s();return t.useEffect(()=>{r(o)},[r,o]),null}export{f as default};
