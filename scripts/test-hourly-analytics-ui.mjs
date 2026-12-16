@@ -71,6 +71,7 @@ function panel(properties = {}, clipboard) {
   const api = compile("src/components/admin/AdminHourlyTraffic.tsx", (id) => {
     if (id === "react") return harness.react;
     if (id === "react/jsx-runtime") return jsx;
+    if (id === "@/components/QuietLoadingIndicator") return { default: "QuietLoadingIndicator" };
     throw new Error(`The presentational hourly component must not fetch: ${id}`);
   }, { navigator: clipboard ? { clipboard: { writeText: (url) => { copied.push(url); return clipboard(url); } } } : {} });
   let props = { day: "2026-11-25", report: hourly("2026-11-25"), loading: false, error: null, onDayChange: (day) => changes.push(day), onRefresh: () => refreshes.push(true), ...properties };
@@ -112,7 +113,8 @@ for (const [day, count] of [["2026-03-29", 23], ["2026-11-25", 24], ["2026-10-25
   let tree = fixture.render();
   assert.match(text(tree), /Sono ancora visibili i dati del\s+2026-11-25/);
   assert.match(text(tree), /Dati del\s+2026-11-25/);
-  assert.equal(nodes(tree, (node) => node.type === "button" && text(node).startsWith("Aggiornamento"))[0].props.disabled, true);
+  assert.equal(nodes(tree, (node) => node.type === "button" && nodes(node, (child) => child.type === "QuietLoadingIndicator").length > 0)[0].props.disabled, true);
+  assert.doesNotMatch(text(tree), /Caricamento|Aggiornamento/);
   tree = fixture.render({ loading: false, error: "New day unavailable" });
   assert.match(text(tree), /New day unavailable/); assert.match(text(tree), /Dati del\s+2026-11-25/);
   const date = nodes(tree, (node) => node.type === "input" && node.props.type === "date")[0];
@@ -163,6 +165,7 @@ for (const [day, count] of [["2026-03-29", 23], ["2026-11-25", 24], ["2026-10-25
     if (id === "react/jsx-runtime") return jsx;
     if (id === "./AdminHourlyTraffic") return { default: "AdminHourlyTraffic", AnalyticsTrafficExclusionControl: "AnalyticsTrafficExclusionControl" };
     if (id === "./AdminPortfolioTraffic") return { default: "AdminPortfolioTraffic" };
+    if (id === "@/components/QuietLoadingIndicator") return { default: "QuietLoadingIndicator" };
     if (id === "@/lib/portfolioAnalytics") return { portfolioAnalyticsLabel: (value) => value };
     if (id === "@/services/analyticsTracker") return { ANALYTICS_TRAFFIC_EXCLUSION_EVENT: "exclusion-changed", readAnalyticsTrafficExclusion: () => ({ ...exclusion }), setAnalyticsTrafficExcluded: (value) => { exclusionWrites.push(value); exclusion = { ...exclusion, excluded: value, reason: value ? "browser" : null }; } };
     if (id === "@/services/analyticsRepository") return {

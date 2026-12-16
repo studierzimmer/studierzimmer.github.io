@@ -16,7 +16,12 @@ import { useInlineSiteEditing } from "@/components/SiteEditControl";
 import { PortfolioProjectEditor, ProjectModal } from "@/components/admin/PrivatePortfolioManager";
 import { portfolioSpring, usePortfolioAccess } from "@/components/portfolio/PortfolioAccess";
 import { getPrivateNotebookMemory } from "@/components/portfolio/privateNotebookSession";
+import PrivateGridLab from "@/components/portfolio/PrivateGridLab";
+import { usePrivateNotebookHint } from "@/components/portfolio/usePrivateNotebookHint";
+import { usePrivateOceanEntry } from "@/components/portfolio/ocean/usePrivateOceanEntry";
+import QuietLoadingIndicator from "@/components/QuietLoadingIndicator";
 import usePrivatePortfolioAnalytics from "@/hooks/usePrivatePortfolioAnalytics";
+import { PRIVATE_PORTFOLIO_LAB } from "@/lib/privatePortfolioLab";
 import { getPortfolioSessionEpoch, getPortfolioSections, withPortfolioSections, isPortfolioEditor, PORTFOLIO_CHANGE, PORTFOLIO_ENABLED, readPortfolio, resolvePortfolioMedia, savePortfolio, toViewerBook, type PortfolioManifest, type PortfolioProject, type PortfolioSection } from "@/services/privatePortfolioRepository";
 import "@/styles/private-portfolio.css";
 type PrivateBookView = ReturnType<typeof toViewerBook>;
@@ -27,6 +32,10 @@ const excludedTarget = "input,textarea,select,a,[contenteditable=true],[data-boo
 const errorMessage = (error: unknown) => error instanceof Error ? error.message : String(error);
 function pageCount(projects: PortfolioProject[]) { return Math.max(1, Math.ceil(projects.length / PER_PAGE)); }
 function pageProjects(projects: PortfolioProject[], page: number) { return projects.slice(Math.max(0, page) * PER_PAGE, (Math.max(0, page) + 1) * PER_PAGE); }
+function wheelSectionDelta(event: { deltaX: number; deltaY: number; deltaMode: number; ctrlKey: boolean }, height: number) {
+  if (event.ctrlKey || !Number.isFinite(event.deltaY) || Math.abs(event.deltaY) <= Math.abs(event.deltaX)) return 0;
+  return event.deltaY * (event.deltaMode === 1 ? 16 : event.deltaMode === 2 ? Math.max(1, height) : 1);
+}
 function bookInteractionOpen() { return !!document.querySelector(".public-book-viewport.is-magnified,.public-book-viewport.is-zoom-closing,.book-comment-focus-overlay,.book-comment-draft-panel"); }
 function mediaFrame(ratio: number, width: number, height: number) {
   const w = Math.min(Math.max(80, width - 40), 1100, Math.max(80, height * .56) * ratio);
@@ -61,8 +70,8 @@ function GridPane({ projects, urls, active, offset, progress, promoting, blossom
   return <motion.div ref={ref} className="private-grid-page" style={{ x: promoting ? `${offset * 100}%` : x, pointerEvents: active ? "auto" : "none" }} aria-hidden={!active}>
     <div className="private-grid">{projects.map((project, index) => <motion.article key={project.id} className="private-project-tile" initial={false} animate={{ scale: blossoming ? 1 : 0 }} transition={reduced ? { duration: 0 } : { ...portfolioSpring, delay: index * .022 }}>
       <div className="private-project-preview">
-        {urls[project.images[0]] ? <DecodedImage src={urls[project.images[0]]} alt="" draggable={false} /> : <span aria-label="Caricamento immagine">…</span>}
-        <button type="button" className="private-project-open" aria-label={`Apri ${project.title}`} onClick={(event) => onOpen(project, event.currentTarget)} />
+        {urls[project.images[0]] ? <DecodedImage src={urls[project.images[0]]} alt="" draggable={false} /> : <QuietLoadingIndicator label="Image" />}
+        <button type="button" className="private-project-open" aria-label={`Open ${project.title}`} onClick={(event) => onOpen(project, event.currentTarget)} />
       </div><span className="private-project-title">{project.title}</span>
     </motion.article>)}</div>
   </motion.div>;
@@ -85,6 +94,7 @@ export default function PrivatePortfolio() {
   const [notebookStage, setNotebookStage] = useState<"is-outside" | "is-entering" | "is-visible">("is-outside");
   const [urls, setUrls] = useState<Record<string, string>>({});
   const [loading, setLoading] = useState(true), [error, setError] = useState("");
+  const [gridErrors, setGridErrors] = useState<Record<string, string>>({});
   const [sectionIndex, setSectionIndex] = useState(0), [targetSectionIndex, setTargetSectionIndex] = useState(0);
   const [sectionBooks, setSectionBooks] = useState(() => new Map<string, PrivateBookView>());
   const sectionBooksRef = useRef(sectionBooks); sectionBooksRef.current = sectionBooks;
@@ -99,9 +109,11 @@ export default function PrivatePortfolio() {
   const reduced = !!useReducedMotion();
   const transition = useMemo(() => reduced ? { duration: 0 } : portfolioSpring, [reduced]);
   const root = useRef<HTMLElement>(null), bookPanel = useRef<HTMLDivElement>(null), gridPanel = useRef<HTMLDivElement>(null), dialog = useRef<HTMLDivElement>(null);
+  const navigationFrame = useRef<HTMLDivElement>(null);
   const pool = useRef(newPool()), alive = useRef(true), sequence = useRef(0), phase = useRef<"idle" | "drag" | "mode" | "page" | "notebook">("idle");
   const animation = useRef<{ stop: () => void } | null>(null), savingRef = useRef(false);
   const routeLeaving = useRef(false), routeExitEpoch = useRef(0);
+  const wheelStream = useRef({ sum: 0, direction: 0, locked: false, timer: null as number | null });
   const selectedRef = useRef(selectedId), currentSize = useRef(size), pageMemory = useRef<Record<string, number>>(sessionMemory.pages), previousPage = useRef(0);
   const selectedNotebook = useRef(selectedNotebookId), notebookRequest = useRef(0);
   const notebookMemory = useRef(sessionMemory);
@@ -154,7 +166,7 @@ export default function PrivatePortfolio() {
     notebookRequest.current++; setNotebookListOpen(false); setNotebookBusy(false); setNotebookError("");
     notebookAbort.current?.abort(); notebookReady.current?.finish(false); pendingNotebook.current = null; notebookLoadingId.current = null;
     setIncomingNotebook(null); setAutoOpenBookId(null); setReadyNotebookBookId(null); setNotebookStage("is-outside");
-    setUrls({}); setManifest(null); setViewer(null); setSelectedId(null); setDetailOpen(false); setEditing(false);
+    setUrls({}); setGridErrors({}); setManifest(null); setViewer(null); setSelectedId(null); setDetailOpen(false); setEditing(false);
     return () => { current.controller.abort(); current.releases.forEach((release) => release()); };
   }, [unlocked, editor, sessionEpoch, position, pageProgress]);
   const ensureMedia = useCallback(async (paths: string[]) => {
@@ -172,6 +184,15 @@ export default function PrivatePortfolio() {
     if (!alive.current || current !== pool.current || current.controller.signal.aborted) throw new DOMException("Accesso annullato", "AbortError");
     return current.urls;
   }, [editor]);
+  const loadGridProject = useCallback(async (sectionId: string, project: PortfolioProject) => {
+    const owner = pool.current, key = JSON.stringify([sectionId, project.id]);
+    setGridErrors((current) => ({ ...current, [key]: "" }));
+    try { await ensureMedia(project.images); }
+    catch { if (alive.current && owner === pool.current) setGridErrors((current) => ({ ...current, [key]: "This item could not be loaded." })); }
+  }, [ensureMedia]);
+  const warmGridStart = useCallback((sectionId: string, projects: PortfolioProject[], gridPage: number) => {
+    pageProjects(projects, gridPage).slice(0, 2).forEach((project) => { void loadGridProject(sectionId, project); });
+  }, [loadGridProject]);
   useEffect(() => {
     if (!manifest || !notebookListOpen || !notebookScroll.current) return;
     let active = true, running = 0;
@@ -212,7 +233,7 @@ export default function PrivatePortfolio() {
         const memory = getPrivateNotebookMemory(sessionEpoch, target?.id ?? "portfolio-notebooks");
         const available = sectionNotebooks(target), chosen = available.find((book) => book.id === memory.selectedId) ?? available[0];
         const gridPage = Math.min(memory.gridPage, pageCount(sectionProjects(target)) - 1);
-        const assets = await ensureMedia(chosen?.pages ?? pageProjects(sectionProjects(target), gridPage).map((project) => project.images[0]));
+        const assets = chosen ? await ensureMedia(chosen.pages) : owner.urls;
         if (!active || !alive.current || ticket !== sequence.current || owner !== pool.current) return;
         const prepared = chosen ? toViewerBook(next, assets, chosen) : null;
         const entry = chosen ? bookDeckEntry(memory.pages, chosen.id, chosen.pages.length) : null;
@@ -233,9 +254,14 @@ export default function PrivatePortfolio() {
   useEffect(() => {
     if (!manifest || !unlocked) return;
     let active = true;
-    void ensureMedia(pageProjects(sectionProjects(getPortfolioSections(manifest)[sectionIndex]), page).map((project) => project.images[0])).catch((failure) => { if (active && alive.current) setError(errorMessage(failure)); });
+    const ordered = getPortfolioSections(manifest), current = ordered[sectionIndex], jobs = [...pageProjects(sectionProjects(current), page)];
+    const worker = async () => { while (active && jobs.length) { const project = jobs.shift()!; await loadGridProject(current.id, project); } };
+    void Promise.all([worker(), worker()]).then(() => {
+      const next = ordered[sectionIndex + 1];
+      if (active && next?.kind === "grid") warmGridStart(next.id, next.projects, getPrivateNotebookMemory(sessionEpoch, next.id).gridPage);
+    });
     return () => { active = false; };
-  }, [manifest, sectionIndex, page, unlocked, ensureMedia]);
+  }, [manifest, sectionIndex, page, unlocked, sessionEpoch, loadGridProject, warmGridStart]);
   useEffect(() => {
     if (!detail || !detailOpen) return;
     let active = true; setDetailLoading(true); setDetailError("");
@@ -246,7 +272,7 @@ export default function PrivatePortfolio() {
   useEffect(() => { if (selectedId && manifest && !detail) { setDetailOpen(false); setSelectedId(null); setEditing(false); } }, [selectedId, manifest, detail]);
   useLayoutEffect(() => {
     if (bookPanel.current) bookPanel.current.inert = mode !== "book" || moving || !!selectedId;
-    if (gridPanel.current) gridPanel.current.inert = mode !== "grid" || moving || !!selectedId;
+    if (gridPanel.current) gridPanel.current.inert = mode !== "grid" || moving || (!PRIVATE_PORTFOLIO_LAB && !!selectedId);
   }, [mode, moving, selectedId, manifest]);
   useLayoutEffect(() => {
     if (previousPage.current !== page) { previousPage.current = page; pageProgress.set(0); repaint((value) => value + 1); }
@@ -271,7 +297,7 @@ export default function PrivatePortfolio() {
     try {
       const memory = getPrivateNotebookMemory(sessionEpoch, next.id), nextPage = Math.min(memory.gridPage, pageCount(sectionProjects(next)) - 1);
       let prepared: PrivateBookView | null = null, chosenId = "", entry = { page: 0, autoOpen: false };
-      if (nextIndex !== sectionIndex && next.kind === "grid") await ensureMedia(pageProjects(next.projects, nextPage).map((project) => project.images[0]));
+      if (nextIndex !== sectionIndex && next.kind === "grid") warmGridStart(next.id, next.projects, nextPage);
       if (nextIndex !== sectionIndex && next.kind === "notebook") {
         const chosen = next.notebooks.find((book) => book.id === memory.selectedId) ?? next.notebooks[0];
         if (chosen) {
@@ -300,7 +326,7 @@ export default function PrivatePortfolio() {
       } else if (valid()) position.set(sectionIndex);
     } catch (failure) { if (valid()) { position.set(sectionIndex); setTargetSectionIndex(sectionIndex); setError(errorMessage(failure)); } }
     finally { controller.abort(); if (notebookAbort.current === controller) notebookAbort.current = null; if (alive.current && owner === pool.current && context === sequence.current) { phase.current = "idle"; setMoving(false); } }
-  }, [manifest, sections, sectionIndex, sessionEpoch, ensureMedia, move, position, pageProgress]);
+  }, [manifest, sections, sectionIndex, sessionEpoch, ensureMedia, move, position, pageProgress, warmGridStart]);
   const nextPage = useCallback(async (delta: number) => {
     if (routeLeaving.current || !manifest || mode !== "grid" || (phase.current !== "idle" && phase.current !== "drag") || selectedRef.current) return;
     const dragged = phase.current === "drag";
@@ -308,12 +334,12 @@ export default function PrivatePortfolio() {
     phase.current = "page"; setMoving(true);
     const owner = pool.current;
     try {
-      if (next !== page) await ensureMedia(pageProjects(projects, next).map((project) => project.images[0]));
+      if (next !== page) warmGridStart(activeSectionId.current, projects, next);
       if (!alive.current || owner !== pool.current || routeLeaving.current) return;
       const completed = await move(pageProgress, next === page ? 0 : next > page ? -1 : 1);
       if (completed && alive.current && owner === pool.current) { if (dragged) suppressClick.current = Date.now() + 350; notebookMemory.current.gridPage = next; setPage(next); phase.current = "idle"; setMoving(false); }
     } catch (failure) { if (alive.current && owner === pool.current) { if (dragged) suppressClick.current = Date.now() + 350; pageProgress.set(0); setError(errorMessage(failure)); phase.current = "idle"; setMoving(false); } }
-  }, [manifest, mode, projects, count, page, ensureMedia, move, pageProgress]);
+  }, [manifest, mode, projects, count, page, move, pageProgress, warmGridStart]);
   const closeNotebookList = useCallback(() => {
     setNotebookListOpen(false);
   }, []);
@@ -383,10 +409,26 @@ export default function PrivatePortfolio() {
     }
   }, [manifest, loading, sectionIndex, ensureMedia, notebookChoices, waitNotebookReady, trackPrivate]);
   selectNotebookRef.current = selectNotebook;
-  const gesture = useRef<{ id: number; x: number; y: number; axis: "x" | "y" | null; kind: string; touchId: number | null; owner: HTMLElement } | null>(null);
+  const gesture = useRef<{ id: number; x: number; y: number; axis: "x" | "y" | null; kind: string; touchId: number | null; owner: HTMLElement; hintPosition?: number; axisStartY?: number } | null>(null);
   const nativeBlock = useRef<{ kind: string; touchId: number | null } | null>(null);
   const nativeReleaseTimer = useRef<number | null>(null);
+  const { cancel: cancelHint, takeover: takeoverHint, restore: restoreHint, layer: hintLayer } = usePrivateNotebookHint({ enabled: PRIVATE_PORTFOLIO_LAB && mode === "book" && !loading && !moving && !selectedId && !notebookListOpen,
+    ready: Boolean(viewer?.pages.length) && readyNotebookBookId === viewer?.book.id && notebookStage === "is-visible", position, sectionIndex, reduced });
+  const oceanEntry = usePrivateOceanEntry({ root, manifest, bookId: viewer?.pages.length ? viewer.book.id : undefined,
+    enabled: PRIVATE_PORTFOLIO_LAB && mode === "book" && !loading && !moving && !selectedId && !notebookListOpen && !editing && (!viewer?.pages.length || (readyNotebookBookId === viewer.book.id && notebookStage === "is-visible")),
+    onClaim: () => {
+      if (routeLeaving.current || phase.current !== "idle" || editing || notebookListOpen || selectedRef.current || bookInteractionOpen()) return false;
+      takeoverHint(); gesture.current = null; phase.current = "mode"; setMoving(true); setToolbarVisible(false); return true;
+    },
+    onRelease: () => {
+      phase.current = "idle";
+      if (!alive.current) return;
+      setMoving(false); if (!routeLeaving.current) { setToolbarVisible(true); restoreHint(); }
+    },
+  });
+  useLayoutEffect(() => { if (navigationFrame.current) navigationFrame.current.inert = Boolean(selectedId) || oceanEntry.active; }, [selectedId, oceanEntry.active]);
   const start = (event: PointerEvent<HTMLElement>) => {
+    cancelHint(event.pointerId);
     if (routeLeaving.current || phase.current !== "idle" || selectedRef.current || notebookListOpen || loading || !event.isPrimary || event.button !== 0 || bookInteractionOpen()) return;
     const target = event.target as Element;
     if (target.closest(excludedTarget) || (target.closest("button") && !target.closest(".private-project-preview"))) return;
@@ -432,6 +474,7 @@ export default function PrivatePortfolio() {
             releaseNative(); nativeBlock.current = { kind: current.kind, touchId: current.touchId };
           }
           current.axis = "y";
+          if (PRIVATE_PORTFOLIO_LAB) { current.hintPosition = takeoverHint(); current.axisStartY = event.clientY; }
         } else if (Math.abs(dx) > Math.abs(dy) * 1.25 && mode === "grid") current.axis = "x";
         else if (Math.abs(dx) > Math.abs(dy) * 1.25) { gesture.current = null; return; }
         else return;
@@ -441,7 +484,7 @@ export default function PrivatePortfolio() {
       if (!current.axis) return;
       event.preventDefault(); event.stopImmediatePropagation();
       if (current.axis === "y") {
-        const value = sectionIndex - dy / Math.max(1, currentSize.current.h), last = Math.max(0, sections.length - 1);
+        const value = current.hintPosition !== undefined ? current.hintPosition - (event.clientY - current.axisStartY!) / Math.max(1, currentSize.current.h) : sectionIndex - dy / Math.max(1, currentSize.current.h), last = Math.max(0, sections.length - 1);
         position.set(value < 0 ? value * .18 : value > last ? last + (value - last) * .18 : value);
       }
       else {
@@ -480,16 +523,18 @@ export default function PrivatePortfolio() {
     window.addEventListener("blur", cancel); document.addEventListener("visibilitychange", hidden);
     window.addEventListener("portfolio:before-exit", cancel);
     return () => { cancel(); compatibilityEvents.forEach((name) => window.removeEventListener(name, blockNative, true)); window.removeEventListener("pointermove", pointerMove, true); window.removeEventListener("pointerup", finish, true); window.removeEventListener("pointercancel", finish, true); window.removeEventListener("blur", cancel); window.removeEventListener("portfolio:before-exit", cancel); document.removeEventListener("visibilitychange", hidden); };
-  }, [mode, sectionIndex, sections.length, page, count, position, pageProgress, show, nextPage, move, viewer, notebookListOpen]);
+  }, [mode, sectionIndex, sections.length, page, count, position, pageProgress, show, nextPage, move, viewer, notebookListOpen, takeoverHint]);
   useEffect(() => {
     const prepareExit = (event: Event) => {
       const request = (event as CustomEvent<{ pathname?: string; waitUntil: (promise: Promise<unknown>) => void }>).detail;
       if (request?.pathname !== "/portfolio") return;
       const epoch = ++routeExitEpoch.current;
+      takeoverHint();
       routeLeaving.current = true; pendingNotebook.current = null;
       notebookAbort.current?.abort(); notebookReady.current?.finish(false); animation.current?.stop();
       const preparation = Promise.resolve().then(async () => {
         await deckRef.current?.reset();
+        if (Math.abs(position.get() - sectionIndex) > .00001) await move(position, sectionIndex);
         if (!alive.current || epoch !== routeExitEpoch.current || !routeLeaving.current) return;
         // The route coordinator must see a settled, non-inert active pane,
         // including an empty notebook/grid, before it measures its outro.
@@ -503,22 +548,47 @@ export default function PrivatePortfolio() {
     const cancelExit = () => { routeExitEpoch.current++; routeLeaving.current = false; };
     window.addEventListener("portfolio:before-exit", prepareExit); window.addEventListener("portfolio:before-exit-cancel", cancelExit);
     return () => { cancelExit(); window.removeEventListener("portfolio:before-exit", prepareExit); window.removeEventListener("portfolio:before-exit-cancel", cancelExit); };
-  }, [sectionIndex, position, pageProgress]);
+  }, [sectionIndex, position, pageProgress, move, takeoverHint]);
   useEffect(() => {
     const key = (event: KeyboardEvent) => {
+      cancelHint();
       if (routeLeaving.current) return;
       if (event.key === "Escape" && notebookListOpen) { event.preventDefault(); closeNotebookList(); return; }
       if (editing || notebookListOpen || (event.target as Element | null)?.closest(excludedTarget) || bookInteractionOpen()) return;
       if (event.key === "Escape" && selectedRef.current) { event.preventDefault(); setDetailOpen(false); return; }
       if (selectedRef.current || phase.current !== "idle" || loading) return;
-      if (event.key === "ArrowDown") { event.preventDefault(); void show(sectionIndex + 1); }
-      else if (event.key === "ArrowUp") { event.preventDefault(); void show(sectionIndex - 1); }
+      if (event.key === "ArrowDown") { event.preventDefault(); takeoverHint(); void show(sectionIndex + 1); }
+      else if (event.key === "ArrowUp") { event.preventDefault(); takeoverHint(); void show(sectionIndex - 1); }
       else if (mode === "grid" && (event.key === "ArrowRight" || event.key === "ArrowLeft")) { event.preventDefault(); void nextPage(event.key === "ArrowRight" ? 1 : -1); }
     };
     window.addEventListener("keydown", key); return () => window.removeEventListener("keydown", key);
-  }, [editing, notebookListOpen, loading, mode, sectionIndex, show, nextPage, closeNotebookList]);
+  }, [editing, notebookListOpen, loading, mode, sectionIndex, show, nextPage, closeNotebookList, cancelHint, takeoverHint]);
+  useEffect(() => () => { if (wheelStream.current.timer !== null) window.clearTimeout(wheelStream.current.timer); }, []);
   useEffect(() => {
-    if (!detailOpen || !dialog.current || editing) return;
+    if (!PRIVATE_PORTFOLIO_LAB) return;
+    const wheel = (event: WheelEvent) => {
+      if (!root.current?.contains(event.target as Node)) return;
+      cancelHint();
+      const target = event.target as Element | null;
+      if (routeLeaving.current || editing || notebookListOpen || selectedRef.current || bookInteractionOpen() || target?.closest(`${excludedTarget},[data-book-view-controls],[data-portfolio-annotation]`)) return;
+      const button = target?.closest("button");
+      if (button && !(button.closest(".private-project-tile") && button.matches(".private-project-open,.private-project-title"))) return;
+      const delta = wheelSectionDelta(event, currentSize.current.h); if (!delta || !manifest || loading) return;
+      event.preventDefault();
+      const stream = wheelStream.current;
+      if (stream.timer !== null) window.clearTimeout(stream.timer);
+      stream.timer = window.setTimeout(() => { stream.locked = false; stream.sum = 0; stream.direction = 0; stream.timer = null; }, 180);
+      if (stream.locked || phase.current !== "idle") return;
+      const direction = Math.sign(delta); if (stream.direction !== direction) stream.sum = 0;
+      stream.direction = direction; stream.sum += delta;
+      if (Math.abs(stream.sum) < 64) return;
+      stream.locked = true; stream.sum = 0;
+      takeoverHint(); void show(sectionIndex + direction);
+    };
+    window.addEventListener("wheel", wheel, { passive: false }); return () => window.removeEventListener("wheel", wheel);
+  }, [editing, notebookListOpen, manifest, loading, sectionIndex, show, cancelHint, takeoverHint]);
+  useEffect(() => {
+    if ((!detailOpen && !(PRIVATE_PORTFOLIO_LAB && selectedId)) || !dialog.current || editing) return;
     dialog.current.focus();
     const trap = (event: KeyboardEvent) => {
       if (event.key !== "Tab" || !dialog.current) return;
@@ -529,9 +599,19 @@ export default function PrivatePortfolio() {
       else if (!event.shiftKey && document.activeElement === last) { event.preventDefault(); first.focus(); }
     };
     window.addEventListener("keydown", trap); return () => window.removeEventListener("keydown", trap);
-  }, [detailOpen, editing]);
+  }, [detailOpen, selectedId, editing]);
+  const finishDetail = useCallback(() => {
+    if (!PRIVATE_PORTFOLIO_LAB || detailOpen || !selectedRef.current) return;
+    setSelectedId(null); setEditing(false); restoreFocus.current?.focus();
+  }, [detailOpen]);
+  useEffect(() => {
+    if (!PRIVATE_PORTFOLIO_LAB || !selectedId || detailOpen) return;
+    if (reduced) { finishDetail(); return; }
+    const timer = window.setTimeout(finishDetail, 1000);
+    return () => window.clearTimeout(timer);
+  }, [selectedId, detailOpen, reduced, finishDetail]);
   const openProject = (project: PortfolioProject, button: HTMLButtonElement) => {
-    if (routeLeaving.current || phase.current !== "idle" || Date.now() < suppressClick.current) return;
+    if (routeLeaving.current || selectedRef.current || phase.current !== "idle" || Date.now() < suppressClick.current) return;
     const image = button.closest(".private-project-preview")?.querySelector("img");
     setDetailRatio(image?.naturalWidth && image.naturalHeight ? image.naturalWidth / image.naturalHeight : 1);
     restoreFocus.current = button; setSelectedId(project.id); setDetailOpen(true);
@@ -551,18 +631,20 @@ export default function PrivatePortfolio() {
     autoOpenOnActivate={autoOpen && readyNotebookBookId === view.book.id}
     controlsActive={view.book.id === viewer?.book.id && mode === "book" && (!moving || notebookBusy) && !selectedId && toolbarVisible}
     onList={() => setNotebookListOpen((open) => !open)} listExpanded={notebookListOpen}
-    listControls="private-notebook-list" listLabel="Scegli un notebook del Portfolio" bookMotionClassName={view.book.id === viewer?.book.id ? notebookStage : "is-visible"} /></BookLifetime>;
-  const notebookList = <BookLibraryPanel id="private-notebook-list" open={notebookListOpen} loading={loading} scrollRef={notebookScroll} selectedId={selectedNotebookId} onSelect={(id) => void selectNotebook(id)} onClose={closeNotebookList} emptyMessage="Nessun notebook privato configurato." books={notebooks.map((notebook) => ({ id: notebook.id, title: notebook.title, preview: { cover: urls[notebook.pages[0]] ? { src: urls[notebook.pages[0]] } : null, lastPage: urls[notebook.pages[notebook.pages.length - 1]] ? { src: urls[notebook.pages[notebook.pages.length - 1]] } : null } }))} />;
+    listControls="private-notebook-list" listLabel="Choose a Portfolio notebook" bookMotionClassName={view.book.id === viewer?.book.id ? notebookStage : "is-visible"} /></BookLifetime>;
+  const notebookList = <BookLibraryPanel id="private-notebook-list" open={notebookListOpen} loading={loading} scrollRef={notebookScroll} selectedId={selectedNotebookId} onSelect={(id) => void selectNotebook(id)} onClose={closeNotebookList} emptyMessage="No private notebooks configured." books={notebooks.map((notebook) => ({ id: notebook.id, title: notebook.title, preview: { cover: urls[notebook.pages[0]] ? { src: urls[notebook.pages[0]] } : null, lastPage: urls[notebook.pages[notebook.pages.length - 1]] ? { src: urls[notebook.pages[notebook.pages.length - 1]] } : null } }))} />;
+  const navigation = <SectionNavigation section="portfolio" title={section?.title || "Portfolio"} onIndex={() => navigate("/")} onList={section?.kind === "notebook" && !viewer?.pages.length ? () => setNotebookListOpen((open) => !open) : undefined} listExpanded={notebookListOpen} listControls="private-notebook-list" listLabel="Choose a Portfolio notebook" />;
   if (!PORTFOLIO_ENABLED || !unlocked) return <Navigate to="/" replace />;
-  return <main ref={root} className="private-portfolio-page public-book-shell is-sketches" style={{ touchAction: notebookListOpen ? "pan-y" : "none" }} onPointerDownCapture={start} onTouchStartCapture={rememberTouch} tabIndex={0} aria-label="Portfolio" aria-describedby="private-portfolio-gestures">
+  return <main ref={root} className={`private-portfolio-page public-book-shell is-sketches${PRIVATE_PORTFOLIO_LAB ? " is-portfolio-lab" : ""}`} style={{ touchAction: notebookListOpen ? "pan-y" : "none" }} onPointerDownCapture={(event) => { oceanEntry.onPointerDownCapture(event); start(event); }} onTouchStartCapture={rememberTouch} tabIndex={0} aria-label="Portfolio" aria-describedby="private-portfolio-gestures">
     <style>{libraryStyles}</style>
-    <SectionNavigation section="portfolio" title={section?.title || "Portfolio"} onIndex={() => navigate("/")} onList={section?.kind === "notebook" && !viewer?.pages.length ? () => setNotebookListOpen((open) => !open) : undefined} listExpanded={notebookListOpen} listControls="private-notebook-list" listLabel="Scegli un notebook del Portfolio" />
+    {PRIVATE_PORTFOLIO_LAB ? <motion.div ref={navigationFrame} className="private-navigation-frame" aria-hidden={Boolean(selectedId) || oceanEntry.active} initial={false} animate={{ x: selectedId || oceanEntry.active ? size.w + 64 : 0 }} transition={transition}>{navigation}</motion.div> : navigation}
     {notebookList}
-    <p id="private-portfolio-gestures" className="sr-only">Trascina verso l’alto per la sezione successiva e verso il basso per la precedente. Nelle griglie trascina lateralmente per cambiare pagina. Tastiera: freccia giù per la sezione successiva, freccia su per la precedente, frecce destra e sinistra per le pagine.</p>
+    <p id="private-portfolio-gestures" className="sr-only">Swipe up for the next section and down for the previous section. Swipe sideways within grids to change page. Keyboard: Down for the next section, Up for the previous section, Left and Right for grid pages.</p>
     <div className="private-route-content" data-blossom data-private-route-content style={{ position: "absolute", inset: 0 }}>
-    {!manifest ? <div className="private-status" role={error ? "alert" : "status"}>{error || "Caricamento…"}{error && <button type="button" onClick={() => setRevision((value) => value + 1)}>riprova</button>}</div> : <>
-      {error && <div className="private-load-error" role="alert">{error}<button type="button" onClick={() => setRevision((value) => value + 1)}>riprova</button></div>}
-      {sections.length === 0 && <p className="private-status">Nessuna sezione configurata.</p>}
+    {hintLayer}
+    {!manifest ? <div className="private-status" role={error ? "alert" : "status"}>{error || <QuietLoadingIndicator label="Portfolio" />}{error && <button type="button" onClick={() => setRevision((value) => value + 1)}>Retry</button>}</div> : <>
+      {error && <div className="private-load-error" role="alert">{error}<button type="button" onClick={() => setRevision((value) => value + 1)}>Retry</button></div>}
+      {sections.length === 0 && <p className="private-status">No sections configured.</p>}
       {sections.map((entry, index) => {
         if (Math.abs(index - sectionIndex) > 1 && index !== targetSectionIndex) return null;
         const active = index === sectionIndex, memory = getPrivateNotebookMemory(sessionEpoch, entry.id);
@@ -571,20 +653,22 @@ export default function PrivatePortfolio() {
         const selectedIndex = books.findIndex((book) => book.id === selected);
         const cached = active ? viewer : sectionBooks.get(entry.id);
         const snapshot = cached && chosen && cached.book.id === toViewerBook(manifest, {}, chosen).book.id && cached.book.title === chosen.title && cached.book.page_format === chosen.format && cached.pages.length === chosen.pages.length && cached.pages.every((page, index) => page.storage_path === chosen.pages[index]) ? cached : null;
-        return <SectionPane key={entry.id} index={index} active={active && !selectedId} locked={moving || loading} progress={position}>
+        return <SectionPane key={entry.id} index={index} active={active && (!selectedId || PRIVATE_PORTFOLIO_LAB)} locked={moving || loading} progress={position}>
           {entry.kind === "notebook" ? <motion.div ref={active ? bookPanel : undefined} className="private-book-panel" onAnimationEnd={(event) => { if (active && event.animationName === "public-book-blossom" && event.target instanceof Element && event.target.classList.contains("public-book-stage") && event.target.closest<HTMLElement>("[data-book-deck-id]")?.dataset.bookDeckId === activeViewer.current?.book.id) setNotebookStage("is-visible"); }}>
             {snapshot?.pages.length ? <BookDeckViewport ref={active ? deckRef : undefined} active={deckChoice(selected, entry) ?? { book: snapshot.book, previewUrls: [] }} previous={deckChoice(books[selectedIndex - 1]?.id ?? "", entry)} next={deckChoice(books[selectedIndex + 1]?.id ?? "", entry)} disabled={!active || moving || notebookListOpen || !!selectedId} locked={active && notebookBusy} incoming={active && incomingNotebook ? { choice: deckChoice(incomingNotebook.id, entry) ?? { book: incomingNotebook.view.book, previewUrls: [] }, direction: incomingNotebook.direction, content: notebookViewer(incomingNotebook.view, incomingNotebook.page) } : null} onSelect={(book, direction) => { const choice = notebookChoices.find((item) => item.book.id === book.id); if (choice) void selectNotebook(choice.notebook.id, direction); }}>
               {notebookViewer(snapshot, bookDeckEntry(memory.pages, selected, snapshot.pages.length).page, active && autoOpenBookId === snapshot.book.id && !notebookBusy && !notebookListOpen)}
-            </BookDeckViewport> : <p className="private-status">{active ? "Nessun notebook configurato" : "…"}</p>}
+            </BookDeckViewport> : <p className="private-status">{active ? "No notebook configured" : <QuietLoadingIndicator label="Notebook" />}</p>}
           </motion.div> : <motion.div ref={active ? gridPanel : undefined} className="private-grid-panel">
-            {[currentPage - 1, currentPage, currentPage + 1].filter((value) => value >= 0 && value < pageCount(entry.projects)).map((value) => <GridPane key={value} projects={pageProjects(entry.projects, value)} urls={urls} active={active && value === currentPage && !moving && !selectedId} offset={value - currentPage} progress={active ? pageProgress : idlePageProgress} promoting={active && promoting} blossoming={active || targetSectionIndex === index} reduced={reduced} onOpen={openProject} />)}
-            {!entry.projects.length && <p className="private-status">Nessun progetto configurato</p>}
-            <div className="private-pagination" role="status" aria-live="polite" aria-label={`Pagina ${currentPage + 1} di ${pageCount(entry.projects)}`}>{currentPage + 1} / {pageCount(entry.projects)}</div>
+            {[currentPage - 1, currentPage, currentPage + 1].filter((value) => value >= 0 && value < pageCount(entry.projects)).map((value) => PRIVATE_PORTFOLIO_LAB
+              ? <PrivateGridLab key={value} sectionId={entry.id} projects={pageProjects(entry.projects, value)} urls={urls} active={active && value === currentPage && !moving} offset={value - currentPage} progress={active ? pageProgress : idlePageProgress} promoting={active && (promoting || phase.current === "idle")} blossoming reduced={reduced} onOpen={openProject} selectedId={active ? selectedId : null} detailOpen={detailOpen} viewport={size} dialogRef={dialog} onClose={() => setDetailOpen(false)} onReturned={finishDetail} onEdit={editor ? () => setEditing(true) : undefined} feedback={detailError || (detailLoading ? <QuietLoadingIndicator label="Images" /> : null)} onRetry={detailError ? () => setDetailRevision((value) => value + 1) : undefined} loadErrors={Object.fromEntries(entry.projects.map((project) => [project.id, gridErrors[JSON.stringify([entry.id, project.id])]]))} onRetryProject={(id) => { const project = entry.projects.find((item) => item.id === id); if (project) void loadGridProject(entry.id, project); }} />
+              : <GridPane key={value} projects={pageProjects(entry.projects, value)} urls={urls} active={active && value === currentPage && !moving && !selectedId} offset={value - currentPage} progress={active ? pageProgress : idlePageProgress} promoting={active && promoting} blossoming={active || targetSectionIndex === index} reduced={reduced} onOpen={openProject} />)}
+            {!entry.projects.length && <p className="private-status">No projects configured</p>}
+            <motion.div className="private-pagination" initial={false} animate={{ y: PRIVATE_PORTFOLIO_LAB && selectedId ? size.h : 0 }} transition={transition} role="status" aria-live="polite" aria-label={`Page ${currentPage + 1} of ${pageCount(entry.projects)}`}>{currentPage + 1} / {pageCount(entry.projects)}</motion.div>
           </motion.div>}
         </SectionPane>;
       })}
       {notebookError && <div className="private-load-error" role="alert">{notebookError}</div>}
-      <AnimatePresence onExitComplete={() => { setSelectedId(null); setEditing(false); restoreFocus.current?.focus(); }}>
+      {!PRIVATE_PORTFOLIO_LAB && <AnimatePresence onExitComplete={() => { setSelectedId(null); setEditing(false); restoreFocus.current?.focus(); }}>
         {detail && detailOpen && <motion.div ref={dialog} key={detail.id} className="private-detail" role="dialog" aria-modal="true" aria-label={detail.title} tabIndex={-1} initial={{ scale: .92 }} animate={{ scale: 1 }} exit={{ scale: 0 }} transition={transition}>
           <button type="button" className="private-detail-close" aria-label="Torna ai progetti" onClick={() => setDetailOpen(false)}>progetti</button>
           {editor && <button type="button" className="private-detail-edit" aria-label="Modifica progetto" onClick={() => setEditing(true)}><Pencil size={16} strokeWidth={1.25} /></button>}
@@ -594,9 +678,9 @@ export default function PrivatePortfolio() {
             </ArtworkImageCarousel>
           </div>
           <div className="private-detail-copy"><h1>{detail.title}</h1><p>{detail.description}</p>{detail.year !== undefined && <p>{detail.year}</p>}</div>
-          {(detailLoading || detailError) && <div className="private-detail-feedback" role={detailError ? "alert" : "status"}>{detailError || "Caricamento immagini…"}{detailError && <button type="button" onClick={() => setDetailRevision((value) => value + 1)}>riprova</button>}</div>}
+          {(detailLoading || detailError) && <div className="private-detail-feedback" role={detailError ? "alert" : "status"}>{detailError || <QuietLoadingIndicator label="Images" />}{detailError && <button type="button" onClick={() => setDetailRevision((value) => value + 1)}>Retry</button>}</div>}
         </motion.div>}
-      </AnimatePresence>
+      </AnimatePresence>}
       {editor && detail && editing && <ProjectModal onClose={() => { if (!savingRef.current) setEditing(false); }}><PortfolioProjectEditor key={detail.id} project={detail} onCancel={() => { if (!savingRef.current) setEditing(false); }} onSave={async (project) => {
         if (savingRef.current || !isPortfolioEditor(isAdmin)) return;
         savingRef.current = true; setSaving(true);
@@ -607,8 +691,9 @@ export default function PrivatePortfolio() {
           await ensureMedia(project.images);
           if (alive.current && owner === pool.current) { setManifest(next); setEditing(false); }
         } finally { savingRef.current = false; if (alive.current) setSaving(false); }
-      }} /><span className="private-note" role="status">{saving ? "Salvataggio…" : ""}</span></ProjectModal>}
+      }} sectionId={PRIVATE_PORTFOLIO_LAB ? activeSectionId.current : undefined} /><span className="private-note" role="status">{saving ? <QuietLoadingIndicator label="Saving" /> : null}</span></ProjectModal>}
     </>}
     </div>
+    {oceanEntry.layer}
   </main>;
 }

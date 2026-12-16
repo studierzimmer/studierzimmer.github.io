@@ -45,6 +45,18 @@ export function useOceanCharacterCamera({ scene, camera, gl, playerRef, keys, is
       pointers.current.clear();
     };
     const host = () => document.getElementById("global-sky-ocean-bg");
+    const archiveView = () => {
+      if (!host()?.hasAttribute("data-private-archive")) {
+        delete camera.userData.archiveZoom;
+        return;
+      }
+      // The canvas survives between visits. Every private entry needs a fresh
+      // approach, even if the last visit ended with manual orbit enabled.
+      clear(); manual.current = false; pointerEnabled.current = false;
+      old.current.blend = 0; old.current.angle = 0;
+      camera.userData.archiveZoom = 0;
+    };
+    window.addEventListener("private-archive-view", archiveView);
     explore.current = host()?.getAttribute("data-explore") === "1";
     const mode = (event: Event) => {
       const enabled = Boolean((event as CustomEvent<{ enabled: boolean }>).detail?.enabled);
@@ -100,18 +112,23 @@ export function useOceanCharacterCamera({ scene, camera, gl, playerRef, keys, is
       window.removeEventListener("explore-mode", mode); window.removeEventListener("blur", clear);
       window.removeEventListener("ocean-camera-return", returnBehind);
       window.removeEventListener("ocean-camera-state-request", requestState);
+      window.removeEventListener("private-archive-view", archiveView);
+      delete camera.userData.archiveZoom;
       document.removeEventListener("visibilitychange", visibility);
       canvas.removeEventListener("pointerdown", down); canvas.removeEventListener("pointermove", move);
       canvas.removeEventListener("pointerup", end); canvas.removeEventListener("pointercancel", end); canvas.removeEventListener("lostpointercapture", end);
       canvas.removeEventListener("wheel", wheel); canvas.removeEventListener("contextmenu", context);
     };
-  }, [controller, gl, publishState]);
+  }, [camera, controller, gl, publishState]);
 
   useFrame((_, delta) => {
     if (!active() || document.hidden) return;
     const player = playerRef.current; if (!player) return;
     const state = old.current;
-    state.blend = THREE.MathUtils.clamp(state.blend + delta * (explore.current ? 1 : -1), 0, 1);
+    const archive = camera.userData.archiveZoom !== undefined;
+    const step = archive ? Math.min(delta, .05) / 1.35 : delta;
+    state.blend = THREE.MathUtils.clamp(state.blend + step * (explore.current ? 1 : -1), 0, 1);
+    if (archive) camera.userData.archiveZoom = state.blend;
     const ease = state.blend * state.blend * (3 - 2 * state.blend);
     const strafe = (keys.arrowright || keys.d ? 1 : 0) - (keys.arrowleft || keys.a ? 1 : 0) + (Number(player.userData.joyX) || 0);
     if (Math.abs(strafe) > .05) state.angle -= strafe * delta * 2.5;

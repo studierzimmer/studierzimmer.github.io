@@ -23,7 +23,8 @@ function fixture(initialManifest) {
   const repo={PORTFOLIO_DEMO:true,PORTFOLIO_CHANGE:"portfolio-change",EMPTY_PORTFOLIO:{book:{title:"Portfolio",format:"a4_long_edge",pages:[]},projects:[]},getPortfolioSections:mockSections,withPortfolioSections:mockWithSections,isDemoAdmin:()=>admin,enterDemoAdmin:p=>admin=p==="admin-local",leaveDemoAdmin:()=>{admin=false;},readPortfolio:()=>{const r=defer();requests.push(r);return r.promise;},savePortfolio:async m=>{saves.push(m);},uploadPortfolioImage:async file=>{uploads.push(file);return `media/new-${uploads.length}.jpg`;},changePortfolioPassword:async()=>{},resolvePortfolioMedia(){throw new Error("Manager preview must stay in the lazy preview component");}};
   const source=ts.transpileModule(read("src/components/admin/PrivatePortfolioManager.tsx"),{compilerOptions:{target:ts.ScriptTarget.ES2020,module:ts.ModuleKind.CommonJS,jsx:ts.JsxEmit.ReactJSX}}).outputText;
   const jsx=(type,props,key)=>({type,props:props??{},key});
-  vm.runInNewContext(source,{exports:api,require:id=>id==="react"?react:id==="react-dom"?{createPortal:v=>v}:id==="react/jsx-runtime"?{jsx,jsxs:jsx}:id==="react-router-dom"?{useNavigate:()=>()=>{}}:id==="@/services/privatePortfolioRepository"?repo:id.endsWith(".css")?{}:(()=>{throw Error(id);})(),window:events,Event,crypto,console,confirm:()=>confirmed});
+  const additions={"@/lib/privatePortfolioLab":{PRIVATE_LOCAL_DRAFTS:false},"@/contexts/InlineSiteEditingContext":{useInlineSiteEditing:()=>({isAdmin:true})},"@/components/portfolio/PrivateLabMediaEditor":{PrivateLabMediaEditor:"PrivateLabMediaEditor"},"@/components/QuietLoadingIndicator":{default:"QuietLoadingIndicator"}};
+  vm.runInNewContext(source,{exports:api,require:id=>additions[id]??(id==="react"?react:id==="react-dom"?{createPortal:v=>v}:id==="react/jsx-runtime"?{jsx,jsxs:jsx}:id==="react-router-dom"?{useNavigate:()=>()=>{}}:id==="@/services/privatePortfolioRepository"?repo:id.endsWith(".css")?{}:(()=>{throw Error(id);})()),window:events,Event,crypto,console,confirm:()=>confirmed});
   const render=()=>{cursor=0;const tree=api.default();for(const e of effects)if(e?.pending){e.cleanup?.();e.pending=false;e.cleanup=e.callback();}return tree;};
   const change=(tree,label,value)=>{const labelNode=nodes(tree,"label").find(n=>text(n).startsWith(label));const input=nodes(labelNode,"input")[0]??nodes(labelNode,"select")[0];assert.ok(input,`field ${label}`);input.props.onChange({target:{value}});};
   return{api,render,change,requests,saves,uploads,manifest,setConfirm:value=>confirmed=value,unmount:()=>effects.forEach(e=>e?.cleanup?.())};
@@ -123,7 +124,7 @@ function previewFixture(){
   let cursor=0;const slots=[],effects=[],requests=[],releases=[],api={};
   const jsx=(type,props)=>({type,props});
   vm.runInNewContext(ts.transpileModule(helper.getText(ast)+"\nexports.preview=PortfolioAdminPreviews;",{compilerOptions:{target:ts.ScriptTarget.ES2020,module:ts.ModuleKind.CommonJS,jsx:ts.JsxEmit.ReactJSX}}).outputText,{
-    exports:api,AbortController,
+    exports:api,AbortController,QuietLoadingIndicator:"QuietLoadingIndicator",
     useState(initial){const index=cursor++;if(!(index in slots))slots[index]=initial;return[slots[index],value=>slots[index]=value];},
     useEffect(callback,deps){const index=cursor++,old=effects[index];if(!old||deps.some((value,j)=>value!==old.deps[j]))effects[index]={deps,callback,pending:true,cleanup:old?.cleanup};},
     resolvePortfolioMedia(paths,admin,signal){assert.equal(admin,true,"preview must use verified admin Storage branch");const result=defer();requests.push({paths:[...paths],signal,result});return result.promise;},

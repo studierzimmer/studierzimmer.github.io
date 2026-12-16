@@ -1,3 +1,4 @@
+import QuietLoadingIndicator from "@/components/QuietLoadingIndicator";
 import {
   FormEvent,
   useCallback,
@@ -243,7 +244,7 @@ export default function AdminCharacterManager({
 
         <h2 className="mb-3 text-[18px] font-normal">CHARACTERS</h2>
         {loading ? (
-          <p className="py-4 text-[13px] text-black/45">...</p>
+          <p className="py-4 text-[13px] text-black/45"><QuietLoadingIndicator /></p>
         ) : (
           <div className="flex flex-col gap-1">
             {characters.map((character) => (

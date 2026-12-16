@@ -11,7 +11,7 @@ function fixture(analytics = false) {
   const selected = [], closed = [], layout = [], panel = { inert: false }, ref = { current: panel }, api = {};
   const jsx = (type, props, key) => ({ type, props, key });
   vm.runInNewContext(ts.transpileModule(source, { compilerOptions: { module: ts.ModuleKind.CommonJS, target: ts.ScriptTarget.ES2020, jsx: ts.JsxEmit.ReactJSX } }).outputText, {
-    exports: api, require: (id) => id === "react" ? { useRef: () => ref, useLayoutEffect: (callback) => layout.push(callback) } : id === "react/jsx-runtime" ? { Fragment: "Fragment", jsx, jsxs: jsx } : (() => { throw Error(`Shared chooser cannot import ${id}`); })(),
+    exports: api, require: (id) => id === "react" ? { useRef: () => ref, useLayoutEffect: (callback) => layout.push(callback) } : id === "react/jsx-runtime" ? { Fragment: "Fragment", jsx, jsxs: jsx } : id === "@/components/QuietLoadingIndicator" ? { default: "QuietLoadingIndicator" } : (() => { throw Error(`Shared chooser cannot import ${id}`); })(),
   });
   const books = [{ id: "private-one", title: "Original private title", description: "Unchanged text", analyticsId: "DO-NOT-LEAK-PRIVATE-SLUG", preview: { cover: { src: "blob:authorized-full-original", fallback: "blob:authorized-full-original" }, lastPage: { src: "https://example.test/Original%20Page.png?token=a%2Fb", fallback: "/fallback-original.png" } } }, { id: "private-two", title: "Other notebook", description: "", preview: { cover: null, lastPage: null } }];
   let props = { id: "private-book-list", open: true, books, selectedId: books[0].id, analytics, onSelect: (id) => selected.push(id), onClose: () => closed.push(true) };
@@ -37,7 +37,7 @@ function fixture(analytics = false) {
   assert.ok(nodes(tree, (node) => node.props["data-preview-book-id"] !== undefined).every((node) => node.props.tabIndex === -1));
   assert.equal(nodes(tree, (node) => node.props["aria-label"] === "Close book list").length, 0, "closed notebook lists have no active backdrop/close target");
   const empty = f.render({ open: true, books: [], emptyMessage: "Nessun notebook privato" }); assert.match(text(empty), /Nessun notebook privato/); assert.equal(nodes(empty, (node) => node.props["data-preview-book-id"] !== undefined).length, 0, "private emptiness never falls back to public seed books");
-  const loading = f.render({ loading: true }); assert.match(text(loading), /\.\.\./); assert.equal(nodes(loading, (node) => node.type === "img").length, 0);
+  const loading = f.render({ loading: true }); assert.equal(nodes(loading, (node) => node.type === "QuietLoadingIndicator").length, 1, "pending chooser shows the shared accessible grey bar"); assert.doesNotMatch(text(loading), /\.\.\.|Caricamento|Loading/); assert.equal(nodes(loading, (node) => node.type === "img").length, 0);
 }
 {
   const f = fixture(true), tree = f.render({ variant: "legacy" });

@@ -1,3 +1,4 @@
+import QuietLoadingIndicator from "@/components/QuietLoadingIndicator";
 import React from "react";
 import { supabase } from "@/lib/supabase";
 import { useAdminSession } from "@/hooks/useAdminSession";
@@ -30,7 +31,7 @@ export default function AdminPortal({
       <div
         className={`${screenPosition} inset-0 z-[100] flex items-center justify-center bg-white text-black`}
       >
-        <div className="animate-pulse">...</div>
+        <div className="animate-pulse"><QuietLoadingIndicator /></div>
       </div>
     );
   }

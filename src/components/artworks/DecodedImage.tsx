@@ -68,7 +68,7 @@ const DecodedImage = forwardRef<HTMLImageElement, Props>(function DecodedImage({
       onLoad?.(event); decode(event.currentTarget, request.current.generation, source);
     }} onError={(event) => { fail(request.current.generation, source); onError?.(event); }} />
     {showBar && (phase === "pending" || phase === "closing") && <span className={`decoded-image-loader${phase === "closing" ? " is-closing" : ""}`} aria-hidden="true"><span /></span>}
-    {phase === "error" && <span className="decoded-image-error"><button type="button" className="decoded-image-retry" onPointerDown={(event) => event.stopPropagation()} onKeyDown={(event) => { if (event.key === "Enter" || event.key === " ") event.stopPropagation(); }} onClick={(event) => { event.stopPropagation(); event.preventDefault(); setAttempt((value) => value + 1); }} aria-label={`Riprova il caricamento${props.alt ? `: ${props.alt}` : " dell’immagine"}`}>riprova</button></span>}
+    {phase === "error" && <span className="decoded-image-error"><button type="button" className="decoded-image-retry" onPointerDown={(event) => event.stopPropagation()} onKeyDown={(event) => { if (event.key === "Enter" || event.key === " ") event.stopPropagation(); }} onClick={(event) => { event.stopPropagation(); event.preventDefault(); setAttempt((value) => value + 1); }} aria-label={`Retry loading${props.alt ? `: ${props.alt}` : " image"}`}>Retry</button></span>}
   </span>;
 });
 

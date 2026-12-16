@@ -15,7 +15,7 @@ class Events {
   fire(name, event = {}) { [...(this.listeners.get(name) ?? [])].forEach((callback) => callback(event)); }
   count() { return [...this.listeners.values()].reduce((sum, entries) => sum + entries.size, 0); }
 }
-function fixture() {
+function fixture({ lab = false } = {}) {
   const window = new Events(), document = Object.assign(new Events(), { hidden: false, body: {}, activeElement: null });
   let time = 0, nextTimer = 0, cursor = 0, reduced = false, unlocked = false, commits = 0;
   const timers = new Map(), frames = new Map(), slots = [], pending = { layout: [], effect: [] }, requests = [], portals = [];
@@ -40,7 +40,7 @@ function fixture() {
   };
   const runtime = { jsx: (type, props) => ({ type, props }), jsxs: (type, props) => ({ type, props }) };
   const api = {};
-  vm.runInNewContext(ts.transpileModule(`${source}\nexport const __physics = { stepPortfolioScatter, stepPortfolioReturn, stepPortfolioInertia, samplePortfolioQuake };`, { compilerOptions: { target: ts.ScriptTarget.ES2020, module: ts.ModuleKind.CommonJS, jsx: ts.JsxEmit.ReactJSX } }).outputText, {
+  vm.runInNewContext(ts.transpileModule(`${source}\nexport const __physics = { stepPortfolioScatter, stepPortfolioReturn, stepPortfolioInertia, samplePortfolioQuake, createPortfolioChaos, stepPortfolioChaos };`, { compilerOptions: { target: ts.ScriptTarget.ES2020, module: ts.ModuleKind.CommonJS, jsx: ts.JsxEmit.ReactJSX } }).outputText, {
     exports: api, window, document, Math: Object.assign(Object.create(Math), { random: (() => { let index=0; return () => ((index++ % 4) + .5) / 4; })() }),
     require(name) {
       if (name === "react") return react;
@@ -49,6 +49,7 @@ function fixture() {
       if (name === "framer-motion") return { AnimatePresence: "Presence", motion: new Proxy({}, { get: (_, key) => `motion.${String(key)}` }), useReducedMotion: () => reduced };
       if (name === "@/contexts/InlineSiteEditingContext") return { useInlineSiteEditing: () => ({ settings: { menu_color: "#123456", menu_font_family: "Original font", menu_font_size: 16, menu_letter_spacing: 0 } }) };
       if (name === "@/services/privatePortfolioRepository") return repository;
+      if (name === "@/lib/privatePortfolioLab") return { PRIVATE_PORTFOLIO_LAB: lab };
       throw new Error(`Unexpected access dependency: ${name}`);
     },
   });
@@ -68,8 +69,8 @@ function fixture() {
   };
 }
 const event = (extra = {}) => ({ prevented: false, stopped: false, preventDefault() { this.prevented = true; }, stopPropagation() { this.stopped = true; }, ...extra });
-function holdFixture() {
-  const f = fixture(); let api, enabled = true, opened = 0, bio = 0;
+function holdFixture(options) {
+  const f = fixture(options); let api, enabled = true, opened = 0, bio = 0;
   const surface = f.element(), openVisualFlags = [];
   const leaves = Array.from({ length: 8 }, (_, index) => {
     const anchor = Object.assign(f.element(), { getBoundingClientRect: () => ({ left: f.window.innerWidth / 2 - 60, top: 125 + index * 64, width: 120, height: 24 }) });
@@ -310,6 +311,68 @@ for (const action of ["blur", "visibilitychange"]) {
 }
 
 const walk = (tree) => { const nodes = []; const visit = (node) => { if (!node || typeof node !== "object") return; if (Array.isArray(node)) { node.forEach(visit); return; } nodes.push(node); visit(node.props?.children); }; visit(tree); return nodes; };
+// The published experience may use only remote content. Browser drafts
+// remain confined to a local dev server, even when remote mode is enabled.
+{
+  const flag=fs.readFileSync(new URL("../src/lib/privatePortfolioLab.ts",import.meta.url),"utf8");
+  for(const [dev,hostname,expected]of[[true,"localhost",true],[true,"127.0.0.1",true],[true,"127.1.2.3",true],[true,"[::1]",true],[true,"::1",true],[false,"localhost",false],[false,"127.0.0.1",false],[true,"www.studierzimmer.ch",false],[true,"127.0.0.1.example.org",false]]){
+    for (const remote of [false,true]) {
+      const source=flag.replaceAll("import.meta.env.DEV",String(dev)).replaceAll("import.meta.env.VITE_PRIVATE_PORTFOLIO_REMOTE",JSON.stringify(String(remote)));
+      const exports={};vm.runInNewContext(ts.transpileModule(source,{compilerOptions:{target:ts.ScriptTarget.ES2020,module:ts.ModuleKind.CommonJS}}).outputText,{exports,location:{hostname}});
+      assert.equal(exports.PRIVATE_LOCAL_DRAFTS,expected,"drafts require a loopback dev server");
+      assert.equal(exports.PRIVATE_PORTFOLIO_LAB,remote || expected,"enable the portfolio experience for remote builds");
+    }
+  }
+}
+{
+  const f=fixture({lab:true}),{createPortfolioChaos:create,stepPortfolioChaos:step}=f.api.__physics;
+  const plain=value=>JSON.parse(JSON.stringify(value));
+  assert.deepEqual(plain(create(2,1234567)),plain(create(2,1234567)),"same body/seed produces a repeatable trajectory plan");
+  assert.notDeepEqual(plain(create(2,1234567)),plain(create(3,1234567)));
+  assert.notDeepEqual(plain(create(2,1234567)),plain(create(2,7654321)));
+  const bodies=Array.from({length:12},(_,index)=>({index,x:0,y:0,vx:0,vy:0,chaos:create(index,1234567)}));
+  assert.equal(new Set(bodies.map(body=>body.chaos.delay)).size,12,"every glyph has an individual departure delay");
+  assert.equal(new Set(bodies.map(body=>body.chaos.speed)).size,12,"every glyph has an individual cruising speed");
+  const bounds={left:-100000,right:100000,top:-100000,bottom:100000},departures=new Map();let turns=0;
+  for(let frame=0;frame<400;frame++)for(const body of bodies){
+    const before={x:body.x,y:body.y,dx:body.chaos.dx,dy:body.chaos.dy};step(body,.016,1,bounds);
+    assert.ok(body.x===before.x||body.y===before.y,"one step travels on one cardinal axis, including random corners");
+    assert.ok(body.vx===0||body.vy===0,"velocity never becomes diagonal");
+    if((body.x!==0||body.y!==0)&&!departures.has(body.index))departures.set(body.index,frame);
+    if(body.chaos.dx!==before.dx||body.chaos.dy!==before.dy){assert.equal(before.dx*body.chaos.dx+before.dy*body.chaos.dy,0,"scheduled turns are exactly90°, not reversals/arbitrary lookAt rotations");turns++;}
+  }
+  assert.ok(new Set(departures.values()).size>=8);assert.ok(turns>=24,"glyphs continue to change direction independently throughout modal-length travel");f.unmount();
+}
+{
+  const f=holdFixture({lab:true}),anchor=f.leaves[0].closest();const stableRect=anchor.getBoundingClientRect();
+  f.api.onPointerDown(f.pointer());runFrames(f,1999);
+  assert.equal(f.charge,0);assert.ok(f.leaves.every(leaf=>transformOf(leaf)===""));
+  runFrames(f,2000);assert.equal(f.opened,0);const opening=f.leaves.map(transformOf);
+  runFrames(f,1);assert.equal(f.opened,1,"local chaos preserves the exact4s unlock threshold");assert.deepEqual(f.leaves.map(transformOf),opening,"modal handoff starts from the actual painted positions");
+  assert.equal(f.surface.hasAttribute("data-portfolio-frozen"),false);assert.equal(f.surface.hasAttribute("data-portfolio-chaos"),true);
+  assert.deepEqual(anchor.getBoundingClientRect(),stableRect);assert.equal(f.target.capture,null,"visual BIO letters never translate its stable touch/focus button");
+  f.setEnabled(false);runFrames(f,1000);const afterError=f.leaves.map(transformOf);
+  assert.notDeepEqual(afterError,opening);assert.equal(f.frames.size,1,"password state cannot start the old finite inertia/freeze");
+  f.window.fire("keydown",event({key:"Enter",target:{closest:()=>({})}}));runFrames(f,1600);
+  assert.notDeepEqual(f.leaves.map(transformOf),afterError,"password input/submission/error time never freezes the background");
+  assert.ok(f.leaves.some(leaf=>leaf.style.getPropertyValue("--portfolio-hold-trail").includes(".13")),"moving glyphs paint bounded subtle trails without DOM clones");
+  const paused=f.leaves.map(transformOf);f.document.hidden=true;f.document.fire("visibilitychange");assert.equal(f.frames.size,0);runFrames(f,12000);assert.deepEqual(f.leaves.map(transformOf),paused);
+  f.document.hidden=false;f.document.fire("visibilitychange");f.frame();assert.deepEqual(f.leaves.map(transformOf),paused,"resume resets time, not poses: no12s simulation jump");runFrames(f,32);assert.notDeepEqual(f.leaves.map(transformOf),paused);
+  f.window.fire("blur");const blurred=f.leaves.map(transformOf);runFrames(f,1000);assert.deepEqual(f.leaves.map(transformOf),blurred);f.window.fire("focus");runFrames(f,32);assert.notDeepEqual(f.leaves.map(transformOf),blurred);
+  const beforeReturn=f.leaves.map(pointOf),returning=f.api.returnHome();assert.deepEqual(f.leaves.map(pointOf),beforeReturn);runFrames(f,1800);assert.equal(await returning,true);
+  assert.equal(f.frames.size,0);assert.equal(f.charge,0);assert.ok(f.leaves.every(leaf=>transformOf(leaf)===""&&leaf.style.getPropertyValue("--portfolio-hold-trail")===""));assert.equal(f.surface.hasAttribute("data-portfolio-chaos"),false);
+  f.unmount();assert.equal(f.window.count(),0);assert.equal(f.document.count(),0);
+}
+for(const action of ["cancel","exit","unmount","reduced"]){
+  const f=holdFixture({lab:true});if(action==="reduced"){f.setReduced(true);f.render();}f.api.onPointerDown(f.pointer());runFrames(f,action==="cancel"?3000:4000);
+  if(action==="cancel")f.api.onPointerUp(f.pointer());
+  else if(action==="exit")f.window.fire("portfolio:before-exit");
+  else if(action==="unmount")f.unmount();
+  else {assert.equal(f.frames.size,0);assert.ok(f.leaves.every(leaf=>transformOf(leaf)===""));}
+  if(action!=="reduced")runFrames(f,1800);
+  assert.equal(f.frames.size,0);assert.ok(f.leaves.every(leaf=>leaf.style.getPropertyValue("--portfolio-hold-trail")===""));
+  if(action!=="unmount")f.unmount();assert.equal(f.window.count(),0);assert.equal(f.document.count(),0);
+}
 {
   const f=fixture(),tree=f.api.PortfolioHoldText({text:"BIO EIN ERKER"}),elements=walk(tree),words=elements.filter(node=>node.props?.className==="private-hold-word"),letters=elements.filter(node=>node.props?.className==="private-hold-leaf private-hold-text");
   assert.equal(words.length,3);assert.equal(letters.length,11);assert.equal(letters.map(node=>node.props.children).join(""),"BIOEINERKER");
@@ -531,4 +594,4 @@ for(const blocked of [{autoAccess:false},{unlocked:true},{editing:true},{menu:{c
 {
   const f=automaticHomeFixture();f.setReduced(true);f.render();f.run();f.frame();runFrames(f,4000);assert.equal(f.opened,1,"automatic path retains4s access with reduced motion");assert.ok(f.leaves.every(leaf=>transformOf(leaf)===""));f.unmount();
 }
-console.log("PASS: word-wrapped independent letters/random cardinal quake+scatter, gray text/password/black gradient, manual+auto BIO4s/delay2s,800ms decay/current-pose return, Home/consent/StrictMode/stale/focus/reduced-motion safety, no network/DB.");
+console.log("PASS: published4s/2s BIO/manual/auto/decay preserved; DEV-loopback seeded per-letter stagger/speeds/90° turns/trails continue through password, pause hidden, spring home; focus/consent/StrictMode/reduced-motion cleanup, no network/DB.");

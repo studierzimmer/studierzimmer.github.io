@@ -11,7 +11,7 @@ function compile(file, require = (id) => { throw new Error(`Unexpected dependenc
   const source = transform(fs.readFileSync(new URL(file, import.meta.url), "utf8"));
   const js = ts.transpileModule(source, { compilerOptions: { module: ts.ModuleKind.CommonJS, target: ts.ScriptTarget.ES2022, jsx: ts.JsxEmit.ReactJSX } }).outputText;
   const exported = {};
-  vm.runInNewContext(`${js}\n${extra}`, { exports: exported, require, console, URL, AbortController, Error, crypto: webcrypto, ...globals });
+  vm.runInNewContext(`${js}\n${extra}`, { exports: exported, require: id => id === "@/components/QuietLoadingIndicator" ? { default: "QuietLoadingIndicator" } : require(id), console, URL, AbortController, Error, crypto: webcrypto, ...globals });
   return exported;
 }
 
@@ -384,6 +384,9 @@ function imageFieldsFixture(initial = { media_url: "", additional_images: [] }) 
     if (id === "react") return harness.react;
     if (id === "react/jsx-runtime") return jsx;
     if (id === "@/components/artworks/ArtworkImageFields") return { default: "ArtworkImageFields" };
+    if (id === "@/lib/privatePortfolioLab") return { PRIVATE_PORTFOLIO_LAB: false };
+    if (id === "@/contexts/InlineSiteEditingContext") return { useInlineSiteEditing: () => ({ isAdmin: true }) };
+    if (id === "@/components/portfolio/PrivateLabMediaEditor") return { PrivateLabMediaEditor: "PrivateLabMediaEditor" };
     if (id === "@/hooks/useSiteContent") return { useArtworks: () => ({ items, loading: false, error: null }) };
     if (id === "@/services/siteContentRepository") return {
       async saveArtworkItem(item) { calls.saves.push(item); return item; },
@@ -482,6 +485,35 @@ const imageNode = (node) => node.type === "img" || node.type === "DecodedImage";
 const counter = (tree) => nodeText(nodes(tree, (node) => node.props?.["aria-live"] === "polite")[0]);
 function keyEvent(key) {
   return { key, prevented: 0, stopped: 0, preventDefault() { this.prevented++; }, stopPropagation() { this.stopped++; } };
+}
+{
+  const fixture = carouselFixture({ active: true, open: true });
+  fixture.render(); fixture.render();
+  const starts = fixture.calls.sheetStarts.length, stops = fixture.calls.sheetStops;
+  fixture.render({ images: [primary, second, third, "/original-four.png", "/original-five.png"], title: "Caption edit only" });
+  assert.equal(fixture.calls.sheetStarts.length, starts, "a new array with identical original URLs does not restart sheet springs");
+  assert.equal(fixture.calls.sheetStops, stops, "unrelated parent renders do not stop the running sheet transition");
+  fixture.unmount();
+}
+{
+  let closed = 0;
+  const fixture = carouselFixture({ active: true, open: true, images: [primary, second], imageKeys: ["cover", "chosen"], onImageClick: () => { closed++; } });
+  let tree = fixture.render(); tree = fixture.render();
+  carouselRoot(tree).props.onKeyDown(keyEvent("End")); tree = fixture.render();
+  tree = fixture.render({ images: [primary, third, second], imageKeys: ["cover", "arriving", "chosen"] }); tree = fixture.render();
+  assert.equal(counter(tree), "3 / 3", "private incremental source arrival retains selection by semantic path");
+  const root = carouselRoot(tree);
+  root.props.onClick({ target: { closest: selector => selector === "img" ? {} : null } }); assert.equal(closed, 1);
+  root.props.onClick({ target: { closest: () => ({}) } }); assert.equal(closed, 1, "carousel controls never close the preview");
+  const imageTarget = { closest: selector => selector === "img" ? {} : null };
+  root.props.onPointerDownCapture({ pointerId: 7, clientX: 310, clientY: 200, target: imageTarget });
+  root.props.onPointerMoveCapture({ pointerId: 7, clientX: 200, clientY: 200 });
+  root.props.onPointerUpCapture({ pointerId: 7 });
+  root.props.onClick({ target: imageTarget }); assert.equal(closed, 1, "raw image travel suppresses release clicks even before Framer's drag callback");
+  fixture.advanceTime(251); root.props.onClick({ target: imageTarget }); assert.equal(closed, 2, "deliberate later image click closes normally");
+  const enter = { ...keyEvent("Enter"), target: {}, currentTarget: null }; enter.currentTarget = enter.target;
+  root.props.onKeyDown(enter); assert.equal(closed, 3, "focused carousel has a keyboard equivalent for clicking the image");
+  fixture.unmount();
 }
 {
   const fixture = carouselFixture();

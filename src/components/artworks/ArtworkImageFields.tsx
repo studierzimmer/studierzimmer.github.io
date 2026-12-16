@@ -1,5 +1,6 @@
 import { useEffect, useRef, useState, type ChangeEvent } from "react";
 import { artworkImageSources } from "@/lib/artworkImages";
+import QuietLoadingIndicator from "@/components/QuietLoadingIndicator";
 import { uploadArtworkAsset } from "@/services/siteContentRepository";
 import type { ArtworkItem } from "@/types/siteContent";
 import "./ArtworkImageFields.css";
@@ -106,7 +107,7 @@ export default function ArtworkImageFields({ value, onChange, disabled = false, 
           </div>
         </li>)}
       </ol>}
-      {uploading && <p className="artwork-image-status" role="status">{progress || "Caricamento immagini…"}</p>}
+      {uploading && <p className="artwork-image-status" role="status"><QuietLoadingIndicator label={progress || "Loading images"} /></p>}
       {error && <p className="artwork-image-error" role="alert">{error}</p>}
       {images.length > 0 && <small className="artwork-image-help">Ordine e rimozioni si applicano solo con Salva. I file originali non vengono eliminati.</small>}
     </div>

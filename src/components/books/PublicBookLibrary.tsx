@@ -33,6 +33,7 @@ import { useSiteContent } from "@/hooks/useSiteContent";
 import { useInlineSiteEditing } from "@/components/SiteEditControl";
 import ScrambleText from "@/components/navigation/ScrambleText";
 import SectionNavigation from "@/components/navigation/SectionNavigation";
+import QuietLoadingIndicator from "@/components/QuietLoadingIndicator";
 import {
   BOOK_INDEX_RETURN_KEY,
   BOOK_INTRO_RETURN_KEY,
@@ -2395,7 +2396,7 @@ export default function PublicBookLibrary({
               setSelectedBookId(null);
               selectedBookIdRef.current = null;
               setReloadKey((key) => key + 1);
-            }}>Riprova</button>
+            }}>Retry</button>
           </div>
         ) : books.length === 0 ? (
           <div
@@ -2427,7 +2428,7 @@ export default function PublicBookLibrary({
         <div className="public-book-service-notice" role="status">
           <p>{serviceNotice}</p>
           <button type="button" disabled={loadingBooks || loadingPages} onClick={() => setReloadKey((key) => key + 1)}>
-            {loadingBooks ? "Connessione…" : "Riprova connessione"}
+            {loadingBooks ? <QuietLoadingIndicator label="Connecting" /> : "Retry"}
           </button>
         </div>
       )}

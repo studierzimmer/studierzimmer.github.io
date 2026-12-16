@@ -27,10 +27,12 @@ import { InlineSiteEditingProvider, useInlineSiteEditing } from "@/components/Si
 import RouteChoreography from "@/components/navigation/RouteChoreography";
 import { loadPreparedOceanPage, preloadOceanExperience, setOceanPreloadEnvironment, setOceanPreloadIntent } from "@/lib/oceanPreload";
 import OceanLoadingOverlay from "@/components/ocean/OceanLoadingOverlay";
+import { PRIVATE_PORTFOLIO_LAB } from "@/lib/privatePortfolioLab";
 
 const AdminPortal = lazy(() => import("@/components/admin/AdminPortal"));
 const PrivatePortfolio = lazy(() => import("@/pages/PrivatePortfolio"));
 const PrivatePortfolioManager = lazy(() => import("@/components/admin/PrivatePortfolioManager"));
+const PrivatePortfolioPreload = lazy(() => import("@/components/portfolio/PrivatePortfolioPreload"));
 const PublicBookLibrary = lazy(() => import("@/components/books/PublicBookLibrary"));
 const loadOceanPage = loadPreparedOceanPage;
 const Index = lazy(loadOceanPage);
@@ -216,7 +218,7 @@ const App = () => (
             v7_relativeSplatPath: true,
           }}
         >
-          <InlineSiteEditingProvider><AppViewport /></InlineSiteEditingProvider>
+          <InlineSiteEditingProvider><AppViewport />{PRIVATE_PORTFOLIO_LAB && <Suspense fallback={null}><PrivatePortfolioPreload /></Suspense>}</InlineSiteEditingProvider>
         </BrowserRouter>
       </TooltipProvider>
     </ThemeProvider>

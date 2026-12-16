@@ -12,6 +12,7 @@ function compile(source, dependencies = {}, extras = {}) {
   const js = ts.transpileModule(source, { compilerOptions: { module: ts.ModuleKind.CommonJS, target: ts.ScriptTarget.ES2020, jsx: ts.JsxEmit.ReactJSX } }).outputText;
   vm.runInNewContext(js, { exports, URL, Map, Set, AbortController, console, ...extras, require: (id) => {
     if (Object.hasOwn(dependencies, id)) return dependencies[id];
+    if (id === "@/components/QuietLoadingIndicator") return { default: "QuietLoadingIndicator" };
     if (id.endsWith(".css")) return {};
     throw new Error(`Unexpected dependency: ${id}`);
   } });
@@ -193,7 +194,7 @@ const exitField = fields.find((node) => node.props.value === custom.exit);
 exitField.props.onChange(""); assert.equal(updates.at(-1).ocean_labels.exit, ""); assert.equal(navigations.length, 0);
 saving = true; assert.ok(render().filter((node) => node.type === inline).every((node) => node.props.disabled)); saving = false;
 editing = false;
-assert.ok(render({ started: true, figuresOpen: true, characters: [], characterError: null }).some((node) => node.type === "p" && node.props.children === custom.loadingFigures), "figure loading uses editable CMS message");
+assert.ok(render({ started: true, figuresOpen: true, characters: [], characterError: null }).some((node) => node.type === "QuietLoadingIndicator" && node.props.label === custom.loadingFigures), "figure loading keeps editable CMS accessibility text on its text-free gray bar");
 assert.ok(render({ started: true, figuresOpen: true, characters: [], characterError: "offline" }).some((node) => node.type === "p" && node.props.children === custom.figuresUnavailable), "figure errors use editable CMS message rather than hardcoded exception text");
 const visitor = render({ started: false });
 assert.equal(visitor.some((node) => node.type === inline), false, "visitors never receive editable fields");

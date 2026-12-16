@@ -1,3 +1,4 @@
+import QuietLoadingIndicator from "@/components/QuietLoadingIndicator";
 import React, { FormEvent, useCallback, useEffect, useMemo, useState } from "react";
 import {
   createArchiveSection,
@@ -182,7 +183,7 @@ export default function AdminArchiveSectionManager({
 
         <div>
           {loading ? (
-            <p className="py-4 text-[13px] text-black/50">...</p>
+            <p className="py-4 text-[13px] text-black/50"><QuietLoadingIndicator /></p>
           ) : (
             sections.map((section) => (
               <button

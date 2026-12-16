@@ -12,12 +12,13 @@ function compile(source, require, globals = {}) {
   return exports;
 }
 const localHelper = compile(read("src/lib/analyticsTrafficExclusion.ts"));
+const cacheHelpers = compile(read("src/lib/privatePortfolioMediaCache.ts"), () => { throw Error("No cache dependencies"); }, { Blob, AbortController });
 const pathA = "media/00000000-0000-4000-8000-000000000001.jpg";
 const pathB = "media/00000000-0000-4000-8000-000000000002.png";
 const token = "a".repeat(64);
 const remoteManifest = { book: { title: "Private book", format: "square", pages: [pathA] }, projects: [{ id: "original-project", title: "Original title", description: "Original description", images: [pathA, pathB] }] };
 const deferred = () => { let resolve, reject; const promise = new Promise((yes, no) => { resolve = yes; reject = no; }); return { promise, resolve, reject }; };
-function fixture({ dev = true, demo = true, remote = false, hostname = "127.0.0.1", rpc, download, edgeFetch, sessionStorageBlocked = false, sessionData = new Map() } = {}) {
+function fixture({ dev = true, demo = true, remote = false, lab = false, hostname = "127.0.0.1", rpc, download, edgeFetch, sessionStorageBlocked = false, sessionData = new Map() } = {}) {
   let now = Date.parse("2026-12-15T12:00:00Z"), uuid = 0, timerId = 0, bookImports = 0, authListener;
   const local = new Map(), sessions = sessionData, timers = new Map(), calls = [], clients = [], edges = [], downloads = [], events = [], created = [], blobs = [], revoked = [], sessionReads = [], sessionWrites = [];
   class Clock extends Date { constructor(...args) { super(...(args.length ? args : [now])); } static now() { return now; } }
@@ -73,6 +74,8 @@ function fixture({ dev = true, demo = true, remote = false, hostname = "127.0.0.
   const api = compile(source, (id) => {
     if (id === "@/lib/supabase") return { supabase, supabaseConfigured: true };
     if (id === "@/lib/analyticsTrafficExclusion") return localHelper;
+    if (id === "@/lib/privatePortfolioLab") return { PRIVATE_PORTFOLIO_LAB: lab };
+    if (id === "@/lib/privatePortfolioMediaCache") return cacheHelpers;
     if (id === "@supabase/supabase-js") throw new Error("Guest media must not create a Storage SDK client");
     if (id === "@/services/bookRepository") {
       bookImports++;
@@ -416,4 +419,24 @@ for (const options of [{}, { dev: false, demo: false, remote: true }]) {
   for(const sections of invalidSections)await assert.rejects(f.api.savePortfolio({...remoteManifest,sections}));
   assert.equal(f.calls.length,0,"malformed sections/duplicate IDs/private paths/year/null/limits fail before RPC");
 }
-console.log("PASS: private Portfolio flags/offline isolation, legacy/multiple/arbitrary sections/year/aliases, stable viewer IDs/limits/private paths, expiring sessions/token downloads/Blob cleanup (mock-only; no network or DB).");
+{
+  const f=fixture({dev:true,demo:false,remote:true,lab:true});
+  await assert.rejects(f.api.prefetchPortfolioMedia(pathA),/scaduta/);assert.equal(f.edges.length,0,"preloading is impossible before successful unlock");
+  await f.api.unlockPortfolio("guest-password");
+  const warm=await f.api.prefetchPortfolioMedia(pathA,undefined,true);assert.equal(f.edges.length,1);assert.equal(f.created.length,0,"warmup stores original bytes, not visible/public Blob URLs");
+  const foreground=await f.api.resolvePortfolioMedia([pathA],false);assert.equal(f.edges.length,1,"actual viewer joins the warmed guest cache, no second POST");
+  warm.release();assert.equal(f.revoked.length,0,"releasing a preload pin cannot revoke an active viewer URL");
+  const second=await f.api.resolvePortfolioMedia([pathA],false);assert.equal(f.edges.length,1);
+  const admin=await f.api.resolvePortfolioMedia([pathA],true);assert.equal(f.downloads.at(-1).owner,"admin");assert.equal(f.edges.length,1,"owner previews never consume a guest-capability cache entry");admin.release();
+  foreground.release();second.release();assert.equal(f.api.privatePortfolioMediaCacheUsage().paths,1);
+  const active=await f.api.resolvePortfolioMedia([pathA],false);f.api.lockPortfolio();assert.equal(f.api.privatePortfolioMediaCacheUsage().bytes,0);assert.deepEqual([...f.revoked].sort(),[...f.created].sort());active.release();
+  await f.api.unlockPortfolio("guest-password");(await f.api.resolvePortfolioMedia([pathA],false)).release();assert.equal(f.edges.length,2,"new epoch cannot reuse prior-session private bytes");
+}
+{
+  const pending=deferred(),f=fixture({dev:true,demo:false,remote:true,lab:true,download:()=>pending.promise});await f.api.unlockPortfolio("guest-password");
+  const controller=new AbortController(),warm=f.api.prefetchPortfolioMedia(pathA,controller.signal).catch(error=>error);
+  const foreground=f.api.resolvePortfolioMedia([pathA],false);for(let index=0;index<6;index++)await Promise.resolve();
+  assert.equal(f.edges.length,1);controller.abort();assert.equal(f.edges[0].options.signal.aborted,false,"foreground ownership keeps the one healthy request alive");
+  pending.resolve({data:new Blob(["unchanged original bytes"],{type:"image/jpeg"}),error:null});assert.match((await warm).message,/cancelled/);const visible=await foreground;assert.equal(await f.blobs[0].text(),"unchanged original bytes");visible.release();f.api.lockPortfolio();
+}
+console.log("PASS: private Portfolio isolation/sections/year/aliases, original assets, expiring sessions/Blob cleanup, local preload single-flight/epoch/pin/refcounts/foreground joins and owner separation (mock-only; no network or DB).");

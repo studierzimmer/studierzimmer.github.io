@@ -75,7 +75,7 @@ function fixture({ cached = false, reduced = false, forwarded = { current: null 
   assert.equal(f.img.key, 1); f.load(); await f.settle(); assert.equal(f.phase, "ready"); f.unmount();
 }
 {
-  const f = fixture(), decode = deferred(); f.plans.push(decode); f.render(); f.load(); await f.settle(); decode.reject(Error("Invalid bitmap")); await f.settle(); assert.equal(f.phase, "error"); assert.ok(find(f.tree, (node) => node.type === "button")[0].props["aria-label"].includes("Riprova")); f.unmount();
+  const f = fixture(), decode = deferred(); f.plans.push(decode); f.render(); f.load(); await f.settle(); decode.reject(Error("Invalid bitmap")); await f.settle(); assert.equal(f.phase, "error"); assert.ok(find(f.tree, (node) => node.type === "button")[0].props["aria-label"].includes("Retry")); f.unmount();
 }
 {
   const f = fixture(), old = deferred(); f.plans.push(old); f.render(); f.load(); await f.settle();

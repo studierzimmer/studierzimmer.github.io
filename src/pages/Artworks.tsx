@@ -1,3 +1,4 @@
+import QuietLoadingIndicator from "@/components/QuietLoadingIndicator";
 import { lazy, Suspense, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type CSSProperties } from "react";
 import { LayoutGroup, motion, useReducedMotion } from "framer-motion";
 import { useNavigate } from "react-router-dom";
@@ -72,7 +73,7 @@ function Preview({ item, model, active, animate, documentVisible, priority, deta
     if (detail && documentVisible) void video.current.play().catch(() => undefined);
     else video.current.pause();
   }, [detail, documentVisible]);
-  if (item.kind === "model" && model && active) return <Suspense fallback={<span className="artwork-preview-status">...</span>}><ModelPreview model={model} motion={animate} /></Suspense>;
+  if (item.kind === "model" && model && active) return <Suspense fallback={<span className="artwork-preview-status"><QuietLoadingIndicator /></span>}><ModelPreview model={model} motion={animate} /></Suspense>;
   if (item.kind === "video") return <video ref={video} src={item.media_url} poster={item.poster_url || undefined} controls={detail} playsInline preload={active ? "metadata" : "none"} onLoadedMetadata={(event) => onDimensions(event.currentTarget.videoWidth, event.currentTarget.videoHeight)} />;
   const image = item.kind === "image" ? item.media_url : item.poster_url;
   // React 18 passes the lowercase native hint through without an unknown-prop
@@ -325,8 +326,8 @@ function GalleryView({ fashionOnly = false, featuredOnly = false, jewelryOnly = 
       <SectionNavigation section={section} title={sectionTitle}>{selectedId && <button className="artwork-grid-return" onClick={close}>back</button>}</SectionNavigation>
       <SiteEditControl section="menu" />
       <div ref={setScrollRoot} className={`artworks-scroll${selectedId ? " is-detail-open" : ""}${inline.editing && alignedGrid ? " is-layout-editing" : ""}`}>
-        {loading && <p key={`${section}:loading`} className="artworks-empty artwork-status-blossom" data-blossom role="status">...</p>}
-        {error && <div key={`${section}:error`} className="artworks-empty artwork-status-blossom" data-blossom role="alert"><p>{error}</p><button type="button" onClick={() => void reload()}>Riprova</button></div>}
+        {loading && <p key={`${section}:loading`} className="artworks-empty artwork-status-blossom" data-blossom role="status"><QuietLoadingIndicator /></p>}
+        {error && <div key={`${section}:error`} className="artworks-empty artwork-status-blossom" data-blossom role="alert"><p>{error}</p><button type="button" onClick={() => void reload()}>Retry</button></div>}
         {!loading && !error && visibleItems.length === 0 && <p key={`${section}:empty`} className="artworks-empty artwork-status-blossom" data-blossom>{featuredOnly ? "Articoli e apparizioni, prossimamente." : jewelryOnly ? `Nessun contenuto ${sectionTitle} pubblicato.` : fashionOnly ? "Nessun lavoro Fashion pubblicato." : "Nessun artwork pubblicato."}</p>}
         {centered && <div className="artwork-detail-background" onClick={close} aria-hidden="true" />}
         {inline.editing && alignedGrid && <div className="artworks-layout-controls" data-inline-edit-ui>

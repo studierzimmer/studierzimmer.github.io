@@ -1,5 +1,6 @@
 import { useEffect, useRef, useState, type CSSProperties } from "react";
 import type { HourlyAnalyticsReport } from "@/services/analyticsRepository";
+import QuietLoadingIndicator from "@/components/QuietLoadingIndicator";
 
 const INSTAGRAM_LINK = "https://www.studierzimmer.ch/?utm_source=instagram";
 const number = (value: number) => new Intl.NumberFormat("it-IT").format(value);
@@ -60,16 +61,16 @@ export default function AdminHourlyTraffic({ day, report, loading, error, onDayC
       <div><h2 id="hourly-traffic-title" className="text-[18px]">ARRIVI PER ORA</h2><p className="mt-2 text-[14px] leading-relaxed text-black/60">Sessioni con consenso · orario di Roma</p></div>
       <div className="flex w-full flex-wrap items-end gap-3 sm:w-auto">
         <label className="flex min-w-0 flex-1 flex-col gap-2 text-[14px] sm:flex-none">Giorno · Europe/Rome<input aria-label="Giorno delle statistiche orarie" type="date" value={day} onChange={(event) => { const value = event.currentTarget.value; if (/^\d{4}-\d{2}-\d{2}$/.test(value)) onDayChange(value); }} className="min-h-[44px] min-w-0 max-w-full rounded-none border border-black/30 bg-transparent px-3 text-[16px]" /></label>
-        <button type="button" onClick={onRefresh} disabled={loading} className="min-h-[44px] border border-black/30 px-4 text-[14px] disabled:opacity-40">{loading ? "Aggiornamento…" : "Aggiorna ore"}</button>
+        <button type="button" onClick={onRefresh} disabled={loading} className="min-h-[44px] border border-black/30 px-4 text-[14px] disabled:opacity-40">{loading ? <QuietLoadingIndicator label="Refreshing hourly statistics" /> : "Aggiorna ore"}</button>
       </div>
     </div>
 
     {error && <p className="mt-4 border border-red-700 p-3 text-[14px] leading-relaxed text-red-700" role="alert">{error}</p>}
-    {staleDay && <p className="mt-4 text-[14px] leading-relaxed text-black/60" role="status">Sono ancora visibili i dati del {report.day}. {loading ? "Caricamento del giorno selezionato in corso." : "Il giorno selezionato non è stato aggiornato."}</p>}
+    {staleDay && <p className="mt-4 text-[14px] leading-relaxed text-black/60" role="status">Sono ancora visibili i dati del {report.day}. {loading ? <QuietLoadingIndicator label="Loading selected day" /> : "Il giorno selezionato non è stato aggiornato."}</p>}
 
     <div className={`mt-5 grid grid-cols-2 gap-3 ${share !== null ? "sm:grid-cols-3" : ""}`}>
-      <article className="min-w-0 border border-black/15 p-4"><h3 className="text-[13px] text-black/60">ARRIVI · SESSIONI</h3><p className="mt-3 text-[30px] leading-none tabular-nums">{report ? number(report.arrivals) : loading ? "…" : "—"}</p></article>
-      <article className="min-w-0 border border-black/15 p-4"><h3 className="text-[13px] text-black/60">DA INSTAGRAM</h3><p className="mt-3 text-[30px] leading-none tabular-nums">{report ? number(report.instagram) : loading ? "…" : "—"}</p></article>
+      <article className="min-w-0 border border-black/15 p-4"><h3 className="text-[13px] text-black/60">ARRIVI · SESSIONI</h3><p className="mt-3 text-[30px] leading-none tabular-nums">{report ? number(report.arrivals) : loading ? <QuietLoadingIndicator label="Loading arrivals" /> : "—"}</p></article>
+      <article className="min-w-0 border border-black/15 p-4"><h3 className="text-[13px] text-black/60">DA INSTAGRAM</h3><p className="mt-3 text-[30px] leading-none tabular-nums">{report ? number(report.instagram) : loading ? <QuietLoadingIndicator label="Loading Instagram arrivals" /> : "—"}</p></article>
       {share !== null && <article className="col-span-2 min-w-0 border border-black/15 p-4 sm:col-span-1"><h3 className="text-[13px] text-black/60">QUOTA INSTAGRAM</h3><p className="mt-3 text-[30px] leading-none tabular-nums">{share}%</p></article>}
     </div>
 

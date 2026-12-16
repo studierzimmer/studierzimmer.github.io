@@ -1,3 +1,4 @@
+import QuietLoadingIndicator from "@/components/QuietLoadingIndicator";
 import React, {
   useState,
   useEffect,
@@ -1899,7 +1900,7 @@ const Index = () => {
                         <span className="truncate">{featuredBook.title}</span>
                       </button>
                     ) : booksLoading ? (
-                      <span className="text-black/50">...</span>
+                      <span className="text-black/50"><QuietLoadingIndicator /></span>
                     ) : booksError ? (
                       <button
                         type="button"
@@ -2110,7 +2111,7 @@ const Index = () => {
                     style={{ zIndex: 24 }}
                   >
                     {charactersLoading ? (
-                      <p className="py-5 text-center text-[15px]">...</p>
+                      <p className="py-5 text-center text-[15px]"><QuietLoadingIndicator /></p>
                     ) : charactersError ? (
                       <button
                         type="button"

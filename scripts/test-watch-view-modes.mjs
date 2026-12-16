@@ -12,6 +12,7 @@ function compile(source, dependencies = {}, globals = {}) {
   const js = ts.transpileModule(source, { compilerOptions: { module: ts.ModuleKind.CommonJS, target: ts.ScriptTarget.ES2020, jsx: ts.JsxEmit.ReactJSX } }).outputText;
   vm.runInNewContext(js, { exports, Object, Error, console, ...globals, require: (id) => {
     if (id.endsWith(".css")) return {};
+    if (id === "@/components/QuietLoadingIndicator") return { default: "QuietLoadingIndicator" };
     if (Object.hasOwn(dependencies, id)) return dependencies[id];
     throw new Error(`Unexpected dependency: ${id}`);
   } });

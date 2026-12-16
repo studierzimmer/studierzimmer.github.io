@@ -3,6 +3,10 @@ import { createPortal } from 'react-dom';
 import { useNavigate } from 'react-router-dom';
 import { EMPTY_PORTFOLIO, PORTFOLIO_CHANGE, PORTFOLIO_DEMO, enterDemoAdmin, isDemoAdmin, leaveDemoAdmin, readPortfolio, savePortfolio, uploadPortfolioImage, changePortfolioPassword, getPortfolioSections, withPortfolioSections, resolvePortfolioMedia, type PortfolioManifest, type PortfolioNotebook, type PortfolioProject, type PortfolioSection } from '@/services/privatePortfolioRepository';
 import type { BookPageFormat } from '@/types/books';
+import { PRIVATE_LOCAL_DRAFTS } from '@/lib/privatePortfolioLab';
+import { useInlineSiteEditing } from '@/contexts/InlineSiteEditingContext';
+import { PrivateLabMediaEditor } from '@/components/portfolio/PrivateLabMediaEditor';
+import QuietLoadingIndicator from '@/components/QuietLoadingIndicator';
 import '@/styles/private-portfolio.css';
 const fileList = (files:FileList|null)=>Array.from(files??[]);
 async function upload(files:File[]) { const paths:string[]=[]; for(const file of files)paths.push(await uploadPortfolioImage(file));return paths; }
@@ -21,7 +25,7 @@ function PortfolioAdminPreviews({paths}:{paths:string[]}) {
     return()=>{live=false;controller.abort();release?.();};
   },[signature]);
   const selected=JSON.parse(signature) as string[];
-  return <div className="private-admin-preview"><p className="private-note">Anteprima privata · fino a 12 immagini della sezione selezionata</p><div className="private-admin-preview-grid">{selected.map((path,index)=><div key={path}>{urls[path]?<img src={urls[path]} alt={'Anteprima '+(index+1)} loading="lazy"/>:<span>…</span>}</div>)}</div>{error&&<p role="alert">{error}</p>}</div>;
+  return <div className="private-admin-preview"><p className="private-note">Anteprima privata · fino a 12 immagini della sezione selezionata</p><div className="private-admin-preview-grid">{selected.map((path,index)=><div key={path}>{urls[path]?<img src={urls[path]} alt={'Anteprima '+(index+1)} loading="lazy"/>:<QuietLoadingIndicator label="Anteprima privata"/>}</div>)}</div>{error&&<p role="alert">{error}</p>}</div>;
 }
 export function ProjectModal({children,onClose,label='Modifica progetto'}:{children:ReactNode;onClose:()=>void;label?:string}) {
   const panel=useRef<HTMLDivElement>(null),latest=useRef(onClose);latest.current=onClose;
@@ -37,7 +41,8 @@ export function ProjectModal({children,onClose,label='Modifica progetto'}:{child
   },[]);
   return createPortal(<div className="private-edit-overlay" onClick={event=>{if(event.target===event.currentTarget)close();}}><div ref={panel} role="dialog" aria-modal="true" aria-label={label} tabIndex={-1}>{children}</div></div>,document.body);
 }
-export function PortfolioProjectEditor({project,onSave,onCancel}:{project:PortfolioProject;onSave:(project:PortfolioProject)=>Promise<void>;onCancel:()=>void}) {
+export function PortfolioProjectEditor({project,sectionId,onSave,onCancel}:{project:PortfolioProject;sectionId?:string;onSave:(project:PortfolioProject)=>Promise<void>;onCancel:()=>void}) {
+  const {isAdmin}=useInlineSiteEditing();
   const [draft,setDraft]=useState(project),[busy,setBusy]=useState(false),[error,setError]=useState('');
   const run=async(action:()=>Promise<void>)=>{setBusy(true);setError('');try{await action();}catch(e){setError(e instanceof Error?e.message:String(e));}finally{setBusy(false);}};
   return <form className="private-editor" aria-busy={busy} onSubmit={e=>{e.preventDefault();void run(()=>onSave(draft));}}>
@@ -47,7 +52,8 @@ export function PortfolioProjectEditor({project,onSave,onCancel}:{project:Portfo
     <PortfolioAdminPreviews paths={draft.images}/>
     <label>Aggiungi immagini<input type="file" multiple accept="image/jpeg,image/png,image/webp" disabled={busy} onChange={e=>{const files=fileList(e.target.files);void run(async()=>{const paths=await upload(files);setDraft(d=>({...d,images:[...d.images,...paths]}));});}}/></label>
     {draft.images.map((path,i)=><div className="private-editor-row" key={`${path}:${i}`}><span>Immagine {i+1}{i===0?' · cover':''}</span><button type="button" disabled={i===0||busy} onClick={()=>setDraft(d=>{const images=[...d.images];[images[i-1],images[i]]=[images[i],images[i-1]];return {...d,images};})}>↑</button><button type="button" disabled={i===draft.images.length-1||busy} onClick={()=>setDraft(d=>{const images=[...d.images];[images[i+1],images[i]]=[images[i],images[i+1]];return {...d,images};})}>↓</button><button type="button" disabled={busy} onClick={()=>setDraft(d=>({...d,images:d.images.filter((_,j)=>j!==i)}))}>×</button></div>)}
-    {error&&<p role="alert">{error}</p>}<div className="private-editor-row"><button type="button" disabled={busy} onClick={onCancel}>annulla</button><button type="submit" disabled={busy||!draft.images.length||!draft.title.trim()}>{busy?'…':'salva'}</button></div>
+    {PRIVATE_LOCAL_DRAFTS&&sectionId&&<PrivateLabMediaEditor project={project} sectionId={sectionId} isAdmin={isAdmin}/>}
+    {error&&<p role="alert">{error}</p>}<div className="private-editor-row"><button type="button" disabled={busy} onClick={onCancel}>annulla</button><button type="submit" disabled={busy||!draft.images.length||!draft.title.trim()}>{busy?<QuietLoadingIndicator label="Salvataggio progetto"/>:'salva'}</button></div>
   </form>;
 }
 export default function PrivatePortfolioManager(){
@@ -77,7 +83,7 @@ export default function PrivatePortfolioManager(){
   const selectSection=(id:string)=>{setSelectedSection(id);setSelectedNotebook('');setProject(null);};
   const reorderSection=(delta:number)=>setM(value=>{const list=getPortfolioSections(value),index=list.findIndex(item=>item.id===section?.id),next=index+delta;if(index<0||next<0||next>=list.length)return value;[list[index],list[next]]=[list[next],list[index]];return withPortfolioSections(value,list);});
   if(!allowed)return <main className="private-demo-admin"><form className="private-editor" onSubmit={event=>{event.preventDefault();if(enterDemoAdmin(pass)){setAllowed(true);setPass('');setFeedback('');}else setFeedback('Password admin locale errata');}}><h1>Portfolio · admin locale</h1><label>Password admin<input type="password" value={pass} onChange={event=>setPass(event.target.value)}/></label><button type="submit">accedi</button><button type="button" onClick={()=>navigate('/')}>Studierzimmer</button>{feedback&&<p role="alert">{feedback}</p>}</form></main>;
-  if(loading||!loaded)return <main className="private-admin"><h1>Portfolio Manager</h1>{loading?<p role="status">Caricamento…</p>:<><p role="alert">{feedback||'Portfolio non disponibile. Nessun dato è stato modificato.'}</p><button type="button" onClick={()=>setReload(value=>value+1)}>riprova</button></>}<button type="button" onClick={()=>navigate('/')}>Studierzimmer</button></main>;
+  if(loading||!loaded)return <main className="private-admin"><h1>Portfolio Manager</h1>{loading?<QuietLoadingIndicator label="Portfolio"/>:<><p role="alert">{feedback||'Portfolio non disponibile. Nessun dato è stato modificato.'}</p><button type="button" onClick={()=>setReload(value=>value+1)}>riprova</button></>}<button type="button" onClick={()=>navigate('/')}>Studierzimmer</button></main>;
   return <main className={PORTFOLIO_DEMO?'private-demo-admin':'private-admin'}>
     <header className="private-editor-row"><h1>Portfolio Manager</h1>{PORTFOLIO_DEMO&&<><button onClick={()=>navigate('/')}>Studierzimmer</button><button onClick={()=>{leaveDemoAdmin();setAllowed(false);}}>log out</button></>}</header>
     {PORTFOLIO_DEMO&&<p className="private-note">Bozza locale · nessuna scrittura su Supabase</p>}
@@ -106,7 +112,7 @@ export default function PrivatePortfolioManager(){
     {section?.kind==='grid'&&<section className="private-editor"><h2>{section.title} · progetti</h2><button type="button" disabled={busy||projects.length>=300} onClick={()=>setProject({sectionId:section.id,value:{id:crypto.randomUUID(),title:'',description:'',images:[]}})}>+ aggiungi progetto</button>
       {projects.map((item,index)=><div className="private-editor-row" key={item.id}><span>{item.title+' · '+item.images.length+(item.year===undefined?'':' · '+item.year)}</span><button type="button" aria-label={'Sposta progetto '+item.title+' prima'} disabled={busy||index===0} onClick={()=>void run(async()=>{const list=[...projects];[list[index-1],list[index]]=[list[index],list[index-1]];await persist(updateSection(m,section.id,target=>target.kind==='grid'?{...target,projects:list}:target));})}>↑</button><button type="button" aria-label={'Sposta progetto '+item.title+' dopo'} disabled={busy||index===projects.length-1} onClick={()=>void run(async()=>{const list=[...projects];[list[index+1],list[index]]=[list[index],list[index+1]];await persist(updateSection(m,section.id,target=>target.kind==='grid'?{...target,projects:list}:target));})}>↓</button><button type="button" aria-label={'Modifica progetto '+item.title} disabled={busy} onClick={()=>setProject({sectionId:section.id,value:item})}>modifica</button><button type="button" aria-label={'Elimina progetto '+item.title} disabled={busy} onClick={()=>{if(confirm('Eliminare il progetto «'+item.title+'» dalla sezione? I file restano archiviati.'))void run(()=>persist(updateSection(m,section.id,target=>target.kind==='grid'?{...target,projects:target.projects.filter(value=>value.id!==item.id)}:target)));}}>×</button></div>)}
     </section>}
-    {project&&<ProjectModal onClose={()=>setProject(null)}><PortfolioProjectEditor key={project.sectionId+':'+project.value.id} project={project.value} onCancel={()=>setProject(null)} onSave={async next=>{
+    {project&&<ProjectModal onClose={()=>setProject(null)}><PortfolioProjectEditor key={project.sectionId+':'+project.value.id} project={project.value} sectionId={project.sectionId} onCancel={()=>setProject(null)} onSave={async next=>{
       const target=getPortfolioSections(m).find(value=>value.id===project.sectionId);if(target?.kind!=='grid')throw new Error('Sezione non disponibile.');
       const found=target.projects.some(value=>value.id===next.id);if(!found&&target.projects.length>=300)throw new Error('Massimo 300 progetti per sezione.');
       await persist(updateSection(m,target.id,value=>value.kind==='grid'?{...value,projects:found?value.projects.map(item=>item.id===next.id?next:item):[...value.projects,next]}:value));if(mounted.current)setProject(null);

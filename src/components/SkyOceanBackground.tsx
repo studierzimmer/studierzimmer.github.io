@@ -19,6 +19,14 @@ import { bindOceanMovementKeys, bindOceanTouchSprint, oceanMovementKind, oceanMo
 import { createShipSurfaceMotion } from "@/components/ocean/oceanShipSurface";
 import { shipFloatingHeight, shipWaterlineOffset } from "@/components/ocean/shipWaterline";
 import { setOceanCriticalSceneMounted } from "@/components/ocean/oceanWorldReady";
+import { PRIVATE_PORTFOLIO_LAB } from "@/lib/privatePortfolioLab";
+import { attachArchiveMist, updateArchiveMist, updateArchiveWaterBounds } from "@/components/portfolio/ocean/privateOceanMist";
+
+const isArchiveSea = () => PRIVATE_PORTFOLIO_LAB && document.getElementById("global-sky-ocean-bg")?.getAttribute("data-private-archive") === "1";
+
+const PrivateOceanCatalogScene = PRIVATE_PORTFOLIO_LAB
+  ? React.lazy(() => import("@/components/portfolio/ocean/PrivateOceanCatalogScene"))
+  : null;
 
 const keys: Record<string, boolean> = {};
 
@@ -30,7 +38,11 @@ function isOceanRenderActive(): boolean {
 
 function isOceanInputActive(): boolean {
   const host = document.getElementById("global-sky-ocean-bg");
-  return isOceanRenderActive() && host?.getAttribute("data-explore") === "1" && !host.hasAttribute("data-ocean-preparing");
+  return isOceanRenderActive() && host?.getAttribute("data-explore") === "1" && !host.hasAttribute("data-ocean-preparing") && !(PRIVATE_PORTFOLIO_LAB && host.hasAttribute("data-private-input-locked"));
+}
+
+function isOceanCameraActive(): boolean {
+  return isOceanRenderActive() && !(PRIVATE_PORTFOLIO_LAB && document.getElementById("global-sky-ocean-bg")?.hasAttribute("data-private-input-locked"));
 }
 
 function isOceanAudioActive(): boolean {
@@ -200,7 +212,7 @@ function readPlayerSessionTransform() {
 }
 
 function writePlayerSessionTransform(player: THREE.Object3D | null) {
-  if (!player) return;
+  if (!player || isArchiveSea()) return;
 
   try {
     window.sessionStorage.setItem(
@@ -796,6 +808,7 @@ function Ocean() {
           );`
         );
       material.needsUpdate = true;
+      if (PRIVATE_PORTFOLIO_LAB) attachArchiveMist(material, "water");
       ocean.renderOrder = 2;
       return ocean;
     },
@@ -811,11 +824,16 @@ function Ocean() {
     };
   }, [geometry, water]);
 
-  useFrame((_, delta) => {
+  useFrame(({ camera }, delta) => {
     rippleField.step(delta);
     if (ref.current) {
       const material = ref.current.material as THREE.ShaderMaterial;
       material.uniforms.time.value += delta;
+      if (PRIVATE_PORTFOLIO_LAB) {
+        const archive = isArchiveSea(), actor = playerRef.current?.position;
+        updateArchiveWaterBounds(ref.current, archive, actor, camera, OCEAN_SIZE);
+        updateArchiveMist(material, archive, actor, camera.position.y);
+      }
       material.uniforms.rippleCenter.value.copy(rippleField.center);
       const now = currentPulseTime();
       material.uniforms.surfacePulseTime.value = now;
@@ -1604,6 +1622,7 @@ function AtmosphereSky() {
   useEffect(() => {
     const material = ref.current?.material as THREE.ShaderMaterial | undefined;
     if (!material) return;
+    if (PRIVATE_PORTFOLIO_LAB) attachArchiveMist(material, "sky");
     material.transparent = true;
     material.depthWrite = false;
     material.needsUpdate = true;
@@ -1612,6 +1631,7 @@ function AtmosphereSky() {
   useFrame((_, delta) => {
     const material = ref.current?.material as THREE.ShaderMaterial | undefined;
     if (!material) return;
+    if (PRIVATE_PORTFOLIO_LAB) updateArchiveMist(material, isArchiveSea(), playerRef.current?.position, camera.position.y);
     opacity.current = THREE.MathUtils.damp(
       opacity.current,
       camera.position.y < SEA_LEVEL_Y - 0.45 ? 0 : 1,
@@ -1688,6 +1708,9 @@ function Island() {
     };
   }, [stableIsland]);
 
+  // Keep the public model warm, but remove it from every private render
+  // (including reflections, shadows and the refraction depth pass).
+  useFrame(() => { if (PRIVATE_PORTFOLIO_LAB) stableIsland.visible = !isArchiveSea(); });
   return <primitive object={stableIsland} />;
 }
 
@@ -1843,6 +1866,31 @@ function Player() {
   const freeVerticalMovement = useRef(!initiallyGrounded);
   const jumping = useRef(false);
   const exploreEnabled = useRef(false);
+  const publicPose = useRef<{ position: THREE.Vector3; rotation: THREE.Euler; roll: number } | null>(null);
+
+  useLayoutEffect(() => {
+    if (!PRIVATE_PORTFOLIO_LAB) return;
+    const switchWorld = () => {
+      const actor = group.current;
+      if (!actor) return;
+      const saved = publicPose.current;
+      if (isArchiveSea() && !saved) {
+        publicPose.current = { position: actor.position.clone(), rotation: actor.rotation.clone(), roll: rollTarget.current };
+        actor.position.set(0, PLAYER_GROUND_Y, 0);
+        actor.rotation.set(0, Math.PI, 0);
+        rollTarget.current = 0;
+        grounded.current = true; freeVerticalMovement.current = false; jumping.current = false;
+        camera.position.set(0, 20, 100); camera.lookAt(0, 5, 0); camera.updateMatrixWorld();
+      } else if (!isArchiveSea() && saved) {
+        actor.position.copy(saved.position); actor.rotation.copy(saved.rotation);
+        rollTarget.current = saved.roll; publicPose.current = null;
+      } else return;
+      actor.updateMatrixWorld(true);
+    };
+    switchWorld();
+    window.addEventListener("private-archive-view", switchWorld);
+    return () => window.removeEventListener("private-archive-view", switchWorld);
+  }, [camera]);
   const facing = useRef(new THREE.Vector3(0, 0, 1));
   const previousHeight = useRef(initialTransform.position[1]);
   const previousWaterSphereCenter = useRef<THREE.Vector3 | null>(null);
@@ -2120,6 +2168,7 @@ function Player() {
     window.addEventListener("ocean-ship-surface", surfaceShip);
     window.addEventListener("ocean-active-character-state-request", publishActiveCharacter);
     window.addEventListener("blur", clearInput);
+    if (PRIVATE_PORTFOLIO_LAB) window.addEventListener("private-portfolio-input-lock", clearInput);
     document.addEventListener("visibilitychange", visibility);
     exploreEnabled.current =
       document
@@ -2137,6 +2186,7 @@ function Player() {
       window.removeEventListener("ocean-ship-surface", surfaceShip);
       window.removeEventListener("ocean-active-character-state-request", publishActiveCharacter);
       window.removeEventListener("blur", clearInput);
+      if (PRIVATE_PORTFOLIO_LAB) window.removeEventListener("private-portfolio-input-lock", clearInput);
       document.removeEventListener("visibilitychange", visibility);
       clearInput();
       writePlayerSessionTransform(playerGroup);
@@ -2316,7 +2366,7 @@ function Player() {
     }
 
     if (
-      islandSurfaceCollider.resolve(
+      !isArchiveSea() && islandSurfaceCollider.resolve(
         nextPosition,
         group.current.userData.collisionRadius ?? 5
       )
@@ -2438,7 +2488,7 @@ function Player() {
 
 function CameraRig() {
   const { scene, camera, gl } = useThree();
-  useOceanCharacterCamera({ scene, camera, gl, playerRef, keys, isActive: isOceanRenderActive });
+  useOceanCharacterCamera({ scene, camera, gl, playerRef, keys, isActive: isOceanCameraActive });
   return null;
 }
 
@@ -2856,7 +2906,9 @@ export default function SkyOceanBackground({ laboratory = false }: { laboratory?
   useEffect(() => {
     const releaseKeys = bindOceanMovementKeys(keys, isOceanInputActive);
     const releaseTouch = bindOceanTouchSprint(isOceanInputActive);
-    return () => { releaseKeys(); releaseTouch(); };
+    const releasePrivateInput = () => { Object.keys(keys).forEach(key => { keys[key] = false; }); };
+    if (PRIVATE_PORTFOLIO_LAB) window.addEventListener("private-portfolio-input-lock", releasePrivateInput);
+    return () => { releaseKeys(); releaseTouch(); if (PRIVATE_PORTFOLIO_LAB) window.removeEventListener("private-portfolio-input-lock", releasePrivateInput); };
   }, []);
 
   return (
@@ -2917,6 +2969,7 @@ export default function SkyOceanBackground({ laboratory = false }: { laboratory?
         <OceanInteractionController />
         <UnderwaterController />
         <OceanEnvironmentController disabled={laboratory} />
+        {PRIVATE_PORTFOLIO_LAB && PrivateOceanCatalogScene && <Suspense fallback={null}><PrivateOceanCatalogScene playerRef={playerRef} /></Suspense>}
       </Canvas>
     </>
   );

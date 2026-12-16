@@ -38,7 +38,7 @@ function LoadingPanel({ snapshot }: { snapshot: OceanPreloadSnapshot }) {
       <span className="ocean-loading-percent">{Math.floor(Math.min(snapshot.percent, 99, displayed))}%</span>
       <span className={`ocean-loading-dots${snapshot.status === "error" ? " is-stopped" : ""}`} aria-hidden="true"><span>.</span><span>.</span><span>.</span></span>
     </div>
-    {snapshot.status === "error" && <div className="ocean-loading-error" role="alert"><p>Ocean non è ancora disponibile. Controlla la connessione e riprova.</p><button type="button" onClick={() => { void preloadOceanExperience({ intent: true }).catch(() => undefined); }}>riprova</button><button type="button" onClick={() => window.location.reload()}>ricarica pagina</button></div>}
+    {snapshot.status === "error" && <div className="ocean-loading-error" role="alert"><p>Ocean is not available yet. Check your connection.</p><button type="button" onClick={() => { void preloadOceanExperience({ intent: true }).catch(() => undefined); }}>Retry</button></div>}
   </div>;
 }
 

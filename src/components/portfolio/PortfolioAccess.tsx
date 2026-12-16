@@ -7,6 +7,7 @@ import { createPortal } from "react-dom";
 import { AnimatePresence, motion, useReducedMotion } from "framer-motion";
 import { useInlineSiteEditing } from "@/contexts/InlineSiteEditingContext";
 import { isPortfolioUnlocked, PORTFOLIO_CHANGE, PORTFOLIO_ENABLED, unlockPortfolio } from "@/services/privatePortfolioRepository";
+import { PRIVATE_PORTFOLIO_LAB } from "@/lib/privatePortfolioLab";
 
 // eslint-disable-next-line react-refresh/only-export-components -- Shared entrance/layout spring is part of the access API.
 export const portfolioSpring = { type: "spring" as const, stiffness: 190, damping: 19, mass: .9 };
@@ -56,7 +57,60 @@ const vibrationDuration = 420;
 const intentionalHoldDuration = 250;
 const chargeDrainDuration = 520;
 type HoldBounds = { left: number; top: number; right: number; bottom: number };
-type HoldBody = { element: HTMLElement; anchor: HTMLElement; index: number; held: boolean; axis: "x" | "y"; x: number; y: number; paintedX: number; paintedY: number; jitterX: number; jitterY: number; quakePhase: number; quakeStrength: number; vx: number; vy: number; angle: number; spin: number };
+type PortfolioChaos = { seed: number; delay: number; speed: number; age: number; dx: number; dy: number; turnIn: number; trail: Array<{ x: number; y: number }> };
+type HoldBody = { element: HTMLElement; anchor: HTMLElement; index: number; held: boolean; axis: "x" | "y"; x: number; y: number; paintedX: number; paintedY: number; jitterX: number; jitterY: number; quakePhase: number; quakeStrength: number; vx: number; vy: number; angle: number; spin: number; chaos?: PortfolioChaos };
+function portfolioChaosRandom(state: { seed: number }) {
+  state.seed = (Math.imul(state.seed, 1664525) + 1013904223) >>> 0;
+  return state.seed / 4294967296;
+}
+function createPortfolioChaos(index: number, seed: number): PortfolioChaos {
+  const state = { seed: (seed ^ Math.imul(index + 1, 2654435761)) >>> 0 };
+  const direction = Math.floor(portfolioChaosRandom(state) * 4);
+  const delay = portfolioChaosRandom(state) * .82;
+  const speed = 125 + portfolioChaosRandom(state) * 235;
+  const turnIn = .32 + portfolioChaosRandom(state) * 1.05;
+  return { seed: state.seed, delay, speed, age: 0, dx: [1, 0, -1, 0][direction], dy: [0, 1, 0, -1][direction], turnIn, trail: [] };
+}
+function stepPortfolioChaos(body: HoldBody, delta: number, charge: number, bounds: HoldBounds) {
+  const chaos = body.chaos;
+  if (!chaos) return;
+  const step = Math.min(.04, Math.max(0, delta));
+  chaos.age += step;
+  if (chaos.age < chaos.delay) { body.vx = 0; body.vy = 0; return; }
+  chaos.turnIn -= step;
+  if (chaos.turnIn <= 0) {
+    const x = chaos.dx;
+    if (portfolioChaosRandom(chaos) < .5) { chaos.dx = -chaos.dy; chaos.dy = x; }
+    else { chaos.dx = chaos.dy; chaos.dy = -x; }
+    chaos.turnIn = .32 + portfolioChaosRandom(chaos) * 1.05;
+  }
+  const ramp = Math.min(1, (chaos.age - chaos.delay) / .85);
+  const speed = chaos.speed * (.14 + .86 * ramp * ramp) * (.25 + .75 * Math.max(0, Math.min(1, charge)));
+  body.vx = chaos.dx * speed; body.vy = chaos.dy * speed;
+  body.x += body.vx * step; body.y += body.vy * step;
+  if (bounds.left > bounds.right) { body.x = (bounds.left + bounds.right) / 2; chaos.dx = 0; body.vx = 0; }
+  else if (body.x < bounds.left) { body.x = bounds.left; chaos.dx = Math.abs(chaos.dx); body.vx = Math.abs(body.vx); }
+  else if (body.x > bounds.right) { body.x = bounds.right; chaos.dx = -Math.abs(chaos.dx); body.vx = -Math.abs(body.vx); }
+  if (bounds.top > bounds.bottom) { body.y = (bounds.top + bounds.bottom) / 2; chaos.dy = 0; body.vy = 0; }
+  else if (body.y < bounds.top) { body.y = bounds.top; chaos.dy = Math.abs(chaos.dy); body.vy = Math.abs(body.vy); }
+  else if (body.y > bounds.bottom) { body.y = bounds.bottom; chaos.dy = -Math.abs(chaos.dy); body.vy = -Math.abs(body.vy); }
+  body.axis = chaos.dx === 0 ? "y" : "x";
+}
+function paintPortfolioTrail(body: HoldBody) {
+  const chaos = body.chaos;
+  if (!chaos || body.element.tagName === "IMG") return;
+  const previous = chaos.trail;
+  if (chaos.age >= chaos.delay && Math.hypot(body.vx, body.vy) > 1 && previous.length) {
+    const offsets = [previous[previous.length - 1], previous[0]].map((point, index) => {
+      const x = Math.max(-24, Math.min(24, point.x - body.paintedX)).toFixed(2);
+      const y = Math.max(-24, Math.min(24, point.y - body.paintedY)).toFixed(2);
+      return `${x}px ${y}px ${index ? "1.5" : ".5"}px rgb(150 150 150 / ${index ? ".06" : ".13"})`;
+    });
+    body.element.style.setProperty("--portfolio-hold-trail", offsets.join(","));
+  } else body.element.style.removeProperty("--portfolio-hold-trail");
+  previous.push({ x: body.paintedX, y: body.paintedY });
+  if (previous.length > 3) previous.shift();
+}
 function scatterDirection() {
   return [[1,0],[0,1],[-1,0],[0,-1]][Math.min(3,Math.floor(Math.random()*4))];
 }
@@ -111,7 +165,7 @@ export function usePortfolioHold(open: () => void, enabled: boolean) {
   const quiet = useRef(Boolean(reduced));
   quiet.current = Boolean(reduced);
   const chargeSurface = useRef<HTMLElement | null>(null);
-  const visual = useRef({ frame: null as number | null, charge: 0, bodies: [] as HoldBody[], phase: "idle" as "idle" | "hold" | "settle" | "frozen" | "return", epoch: 0, finish: null as ((completed: boolean) => void) | null });
+  const visual = useRef({ frame: null as number | null, charge: 0, bodies: [] as HoldBody[], phase: "idle" as "idle" | "hold" | "settle" | "frozen" | "chaos" | "return", epoch: 0, finish: null as ((completed: boolean) => void) | null, resume: null as (() => void) | null });
   const current = useRef({ open, enabled });
   current.current = { open, enabled };
   const hold = useRef<PortfolioGesture | null>(null);
@@ -119,15 +173,20 @@ export function usePortfolioHold(open: () => void, enabled: boolean) {
   const stopFrame = useCallback(() => {
     if (visual.current.frame !== null) window.cancelAnimationFrame(visual.current.frame);
     visual.current.frame = null;
+    visual.current.resume = null;
     visual.current.epoch++;
     visual.current.finish?.(false);
     visual.current.finish = null;
   }, []);
   const resetLeaves = useCallback(() => {
-    for (const body of visual.current.bodies) body.element.style.removeProperty("transform");
+    for (const body of visual.current.bodies) {
+      body.element.style.removeProperty("transform");
+      body.element.style.removeProperty("--portfolio-hold-trail");
+    }
     visual.current.bodies = [];
     chargeSurface.current?.removeAttribute("data-portfolio-returning");
     chargeSurface.current?.removeAttribute("data-portfolio-frozen");
+    chargeSurface.current?.removeAttribute("data-portfolio-chaos");
   }, []);
   const paintCharge = useCallback((value: number, holding: boolean) => {
     const charge = Math.max(0, Math.min(1, value));
@@ -159,6 +218,7 @@ export function usePortfolioHold(open: () => void, enabled: boolean) {
       // Start from the exact last painted position, including its vibration.
       body.x = body.paintedX; body.y = body.paintedY;
       body.vx = 0; body.vy = 0; body.spin = 0;
+      body.element.style.removeProperty("--portfolio-hold-trail");
       body.element.style.setProperty("transform", `translate3d(${body.x}px, ${body.y}px, 0) rotate(${body.angle}deg)`);
     }
     if (visual.current.bodies.length) chargeSurface.current?.setAttribute("data-portfolio-returning", "");
@@ -250,6 +310,46 @@ export function usePortfolioHold(open: () => void, enabled: boolean) {
     if (quiet.current || !visual.current.bodies.length) visual.current.phase = "frozen";
     else visual.current.frame = window.requestAnimationFrame(settle);
   }, [paintCharge, stopFrame]);
+  const continueChaos = useCallback((gesture: PortfolioGesture) => {
+    hold.current = null;
+    window.clearTimeout(gesture.timer);
+    stopFrame();
+    visual.current.phase = "chaos";
+    paintCharge(visual.current.charge, false);
+    if (gesture.kind === "pointer") {
+      try { if (gesture.target?.hasPointerCapture?.(Number(gesture.id))) gesture.target.releasePointerCapture(Number(gesture.id)); } catch { /* Contact already ended. */ }
+    }
+    const epoch = visual.current.epoch;
+    let last = window.performance.now();
+    const frame = (now: number) => {
+      visual.current.frame = null;
+      if (visual.current.epoch !== epoch || visual.current.phase !== "chaos" || document.hidden) return;
+      if (quiet.current) { resetLeaves(); return; }
+      const delta = Math.min(.04, Math.max(0, (now - last) / 1000)); last = now;
+      const viewport = window.visualViewport;
+      const left = (viewport?.offsetLeft ?? 0) + 18, top = (viewport?.offsetTop ?? 0) + 18;
+      const right = left + (viewport?.width ?? window.innerWidth) - 36, bottom = top + (viewport?.height ?? window.innerHeight) - 36;
+      const measured = visual.current.bodies.map((body) => ({ body, rect: body.anchor.getBoundingClientRect() }));
+      for (const { body, rect } of measured) {
+        const homeLeft = rect.left + body.element.offsetLeft, homeTop = rect.top + body.element.offsetTop;
+        stepPortfolioChaos(body, delta, 1, { left: left - homeLeft, top: top - homeTop, right: right - homeLeft - body.element.offsetWidth, bottom: bottom - homeTop - body.element.offsetHeight });
+        body.quakePhase += delta * 59;
+        const quake = samplePortfolioQuake(body.quakeStrength, body.quakePhase, body.index, 1, body.axis);
+        body.jitterX = quake.x; body.jitterY = quake.y;
+        body.paintedX = Number((body.x + quake.x).toFixed(3)); body.paintedY = Number((body.y + quake.y).toFixed(3)); body.angle = Number(quake.angle.toFixed(3));
+        body.element.style.setProperty("transform", `translate3d(${body.paintedX}px, ${body.paintedY}px, 0) rotate(${body.angle}deg)`);
+        paintPortfolioTrail(body);
+      }
+      visual.current.frame = window.requestAnimationFrame(frame);
+    };
+    const resume = () => {
+      if (visual.current.epoch !== epoch || visual.current.phase !== "chaos" || visual.current.frame !== null || document.hidden || !visual.current.bodies.length || quiet.current) return;
+      last = window.performance.now();
+      visual.current.frame = window.requestAnimationFrame(frame);
+    };
+    visual.current.resume = resume;
+    resume();
+  }, [paintCharge, resetLeaves, stopFrame]);
   const begin = useCallback((gesture: Omit<PortfolioGesture, "timer" | "fired" | "started">) => {
     clear();
     stopFrame();
@@ -258,19 +358,22 @@ export function usePortfolioHold(open: () => void, enabled: boolean) {
     visual.current.phase = "hold";
     const started = window.performance.now();
     let last = started;
+    const seed = PRIVATE_PORTFOLIO_LAB ? Math.floor(Math.random() * 4294967296) : 0;
     visual.current.bodies = quiet.current ? [] : [...(chargeSurface.current?.querySelectorAll<HTMLElement>(".private-hold-leaf") ?? [])].map((element, index) => {
-      const direction = scatterDirection();
-      const body: HoldBody = { element, anchor: element.closest<HTMLElement>(".private-hold-anchor") ?? element, index, held: Boolean(element.closest("[data-portfolio-hold-trigger]")), axis: direction[0] === 0 ? "y" : "x", x: 0, y: 0, paintedX: 0, paintedY: 0, jitterX: 0, jitterY: 0, quakePhase: 0, quakeStrength: 0, vx: direction[0], vy: direction[1], angle: 0, spin: 0 };
+      const chaos = PRIVATE_PORTFOLIO_LAB ? createPortfolioChaos(index, seed) : undefined;
+      const direction = chaos ? [chaos.dx, chaos.dy] : scatterDirection();
+      const body: HoldBody = { element, anchor: element.closest<HTMLElement>(".private-hold-anchor") ?? element, index, held: Boolean(element.closest("[data-portfolio-hold-trigger]")), axis: direction[0] === 0 ? "y" : "x", x: 0, y: 0, paintedX: 0, paintedY: 0, jitterX: 0, jitterY: 0, quakePhase: 0, quakeStrength: 0, vx: direction[0], vy: direction[1], angle: 0, spin: 0, ...(chaos ? { chaos } : {}) };
       return body;
     });
     chargeSurface.current?.removeAttribute("data-portfolio-returning");
+    if (PRIVATE_PORTFOLIO_LAB && !quiet.current) chargeSurface.current?.setAttribute("data-portfolio-chaos", "");
     const next: PortfolioGesture = { ...gesture, timer: 0, started, fired: false };
     next.timer = window.setTimeout(() => {
       if (hold.current !== next) return;
       if (!current.current.enabled || !PORTFOLIO_ENABLED || document.hidden) { clear(true, true); return; }
       next.fired = true;
       consumed.current = true;
-      freeze(next);
+      if (PRIVATE_PORTFOLIO_LAB) continueChaos(next); else freeze(next);
       current.current.open();
     }, holdDuration);
     hold.current = next;
@@ -293,18 +396,21 @@ export function usePortfolioHold(open: () => void, enabled: boolean) {
       const measured = visual.current.bodies.map((body) => ({ body, rect: body.anchor.getBoundingClientRect() }));
       for (const { body, rect } of measured) {
         const homeLeft = rect.left + body.element.offsetLeft, homeTop = rect.top + body.element.offsetTop;
-        if (!body.held && scatter > 0) stepPortfolioScatter(body, delta, scatter, { left: left - homeLeft, top: top - homeTop, right: right - homeLeft - body.element.offsetWidth, bottom: bottom - homeTop - body.element.offsetHeight });
+        const bounds = { left: left - homeLeft, top: top - homeTop, right: right - homeLeft - body.element.offsetWidth, bottom: bottom - homeTop - body.element.offsetHeight };
+        if (body.chaos && scatter > 0) stepPortfolioChaos(body, delta, scatter, bounds);
+        else if (!body.held && scatter > 0) stepPortfolioScatter(body, delta, scatter, bounds);
         const quake = samplePortfolioQuake(progress, quakePhase, body.index, 1, body.axis);
         body.quakePhase = quakePhase; body.quakeStrength = progress; body.jitterX = quake.x; body.jitterY = quake.y;
         body.paintedX = Number((body.x + quake.x).toFixed(3)); body.paintedY = Number((body.y + quake.y).toFixed(3));
         body.angle = Number(quake.angle.toFixed(3));
         if (body.held && progress === 0) body.element.style.removeProperty("transform");
         else body.element.style.setProperty("transform", `translate3d(${body.paintedX}px, ${body.paintedY}px, 0) rotate(${body.angle}deg)`);
+        if (body.chaos) paintPortfolioTrail(body);
       }
       visual.current.frame = window.requestAnimationFrame(charge);
     };
     visual.current.frame = window.requestAnimationFrame(charge);
-  }, [clear, freeze, paintCharge, resetLeaves, stopFrame]);
+  }, [clear, continueChaos, freeze, paintCharge, resetLeaves, stopFrame]);
   const move = useCallback((event: { pointerId: number; clientX: number; clientY: number }) => {
     const gesture = hold.current;
     if (gesture?.kind === "pointer" && gesture.id === event.pointerId && Math.hypot(event.clientX - gesture.x, event.clientY - gesture.y) > 10) clear(true);
@@ -321,9 +427,15 @@ export function usePortfolioHold(open: () => void, enabled: boolean) {
     if (short) gesture.target?.click();
   }, [clear]);
   useEffect(() => {
-    const cancel = () => clear(true, true);
+    const cancel = () => {
+      if (PRIVATE_PORTFOLIO_LAB && visual.current.phase === "chaos") {
+        if (visual.current.frame !== null) window.cancelAnimationFrame(visual.current.frame);
+        visual.current.frame = null;
+      } else clear(true, true);
+    };
     const exit = () => { stopFrame(); clear(true, true); void drainCharge(true); };
-    const visibility = () => { if (document.hidden) cancel(); };
+    const resume = () => { if (PRIVATE_PORTFOLIO_LAB && !document.hidden) visual.current.resume?.(); };
+    const visibility = () => { if (document.hidden) cancel(); else resume(); };
     const up = (event: PointerEvent) => pointerEnd(event);
     const pointerCancel = (event: PointerEvent) => pointerEnd(event, true);
     const userInput = (event: Event) => {
@@ -331,6 +443,7 @@ export function usePortfolioHold(open: () => void, enabled: boolean) {
       if (hold.current?.kind === "automatic") clear(true);
     };
     window.addEventListener("blur", cancel);
+    window.addEventListener("focus", resume);
     window.addEventListener("portfolio:before-exit", exit);
     window.addEventListener("pointermove", move);
     window.addEventListener("pointerup", up);
@@ -342,6 +455,7 @@ export function usePortfolioHold(open: () => void, enabled: boolean) {
     return () => {
       exit();
       window.removeEventListener("blur", cancel);
+      window.removeEventListener("focus", resume);
       window.removeEventListener("portfolio:before-exit", exit);
       window.removeEventListener("pointermove", move);
       window.removeEventListener("pointerup", up);

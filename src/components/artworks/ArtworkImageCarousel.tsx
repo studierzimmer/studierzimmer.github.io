@@ -15,6 +15,10 @@ interface Props {
   width: number;
   height: number;
   viewportWidth: number;
+  onIndexChange?: (index: number) => void;
+  /** Private incremental sources keep selection by asset identity, not arrival order. */
+  imageKeys?: string[];
+  onImageClick?: () => void;
 }
 
 function imageFrame(ratio: number, maxWidth: number, maxHeight: number) {
@@ -53,7 +57,7 @@ function stackGeometry(images: string[], ratios: Record<string, number>, width: 
 }
 
 /** The cover stays mounted. Extra sheets unfold from behind it, never fade. */
-export default function ArtworkImageCarousel({ images, children, title, open, active, reducedMotion, width, height, viewportWidth }: Props) {
+export default function ArtworkImageCarousel({ images, children, title, open, active, reducedMotion, width, height, viewportWidth, onIndexChange, imageKeys, onImageClick }: Props) {
   const x = useMotionValue(0);
   const dragControls = useDragControls();
   const sheetControls = useAnimationControls();
@@ -62,6 +66,7 @@ export default function ArtworkImageCarousel({ images, children, title, open, ac
   const [loaded, setLoaded] = useState<Set<string>>(() => new Set());
   const animation = useRef<{ stop: () => void } | null>(null);
   const suppressClickUntil = useRef(0);
+  const imageContact = useRef<{ id: number; x: number; y: number; moved: boolean } | null>(null);
   const dragging = useRef(false);
   const currentRef = useRef(0);
   const generation = useRef(0);
@@ -69,11 +74,15 @@ export default function ArtworkImageCarousel({ images, children, title, open, ac
   const folded = useRef(!open);
   const foldTimer = useRef<number | null>(null);
   const transition = useMemo(() => reducedMotion ? { duration: 0 } : spring, [reducedMotion]);
-  const imageKey = images.join("\u0000");
-  const geometry = useMemo(() => stackGeometry(images, ratios, width, height, viewportWidth), [images, width, height, viewportWidth, ratios]);
+  const imageKey = JSON.stringify(images);
+  const identityKey = JSON.stringify(imageKeys?.length === images.length ? imageKeys : images);
+  const stableImages = useMemo(() => JSON.parse(imageKey) as string[], [imageKey]);
+  const identities = useMemo(() => JSON.parse(identityKey) as string[], [identityKey]);
+  const preserveSelection = Boolean(imageKeys && imageKeys.length === images.length);
+  const geometry = useMemo(() => stackGeometry(stableImages, ratios, width, height, viewportWidth), [stableImages, width, height, viewportWidth, ratios]);
   const latest = useRef({ open, geometry, imageCount: images.length });
   latest.current = { open, geometry, imageCount: images.length };
-  const previous = useRef({ open, imageKey });
+  const previous = useRef({ open, imageKey, identities });
   const nearest = useCallback((position: number) => {
     const targets = latest.current.geometry.targets;
     return targets.reduce((best, target, index) => Math.abs(target - position) < Math.abs(targets[best] - position) ? index : best, 0);
@@ -95,15 +104,19 @@ export default function ArtworkImageCarousel({ images, children, title, open, ac
     const version = ++generation.current;
     const changedImages = previous.current.imageKey !== imageKey;
     const beganClosing = previous.current.open && !open;
-    previous.current = { open, imageKey };
+    const selectedIdentity = previous.current.identities[currentRef.current];
+    const keptIndex = preserveSelection ? identities.indexOf(selectedIdentity) : -1;
+    const nextIndex = !open || !preserveSelection ? 0 : keptIndex >= 0 ? keptIndex : Math.max(0, Math.min(identities.length - 1, currentRef.current));
+    previous.current = { open, imageKey, identities };
     if (foldTimer.current !== null) window.clearTimeout(foldTimer.current);
     if (changedImages || !open) {
       // Cancel the gesture itself, not only our spring: a late pointer update
       // must never retain ownership of x while the sheets fold closed.
       dragControls.cancel(); dragging.current = false; suppressClickUntil.current = 0;
-      currentRef.current = 0; setCurrent(0);
+      imageContact.current = null;
+      currentRef.current = nextIndex; setCurrent(nextIndex);
     }
-    if (changedImages) { animation.current?.stop(); x.set(0); }
+    if (changedImages) { animation.current?.stop(); if (!preserveSelection || !open) x.set(0); }
     if (open) folded.current = false;
     else if (beganClosing || changedImages) { folded.current = false; foldDeadline.current = Date.now() + FOLD_DURATION_LIMIT; }
     const mode = open ? "open" : "closed";
@@ -128,7 +141,7 @@ export default function ArtworkImageCarousel({ images, children, title, open, ac
       else foldTimer.current = window.setTimeout(finishClosed, remaining);
     }
     return () => { if (foldTimer.current !== null) window.clearTimeout(foldTimer.current); };
-  }, [open, imageKey, reducedMotion, geometry, dragControls, sheetControls, settle, transition, x]);
+  }, [open, imageKey, reducedMotion, geometry, dragControls, sheetControls, settle, transition, x, identities, preserveSelection]);
   useEffect(() => () => {
     generation.current += 1;
     if (foldTimer.current !== null) window.clearTimeout(foldTimer.current);
@@ -138,11 +151,12 @@ export default function ArtworkImageCarousel({ images, children, title, open, ac
     // Retain warmed original images through closing. Don't fetch an entire
     // large set just because its thumbnail is near the viewport.
     const viewStart = -(viewportWidth - width) / 2 - (geometry.targets[current] || 0);
-    const wanted = images.filter((_, index) => index > 0 && ((active && index <= 2) || (open && (
+    const wanted = stableImages.filter((_, index) => index > 0 && ((active && index <= 2) || (open && (
       Math.abs(index - current) <= 1 || (geometry.positions[index] + geometry.widths[index] >= viewStart - viewportWidth * .5 && geometry.positions[index] <= viewStart + viewportWidth * 1.5)
     ))));
     setLoaded((previous) => wanted.every((url) => previous.has(url)) ? previous : new Set([...previous, ...wanted]));
-  }, [active, open, current, imageKey, images, geometry, viewportWidth, width]);
+  }, [active, open, current, stableImages, geometry, viewportWidth, width]);
+  useEffect(() => { onIndexChange?.(current); }, [current, onIndexChange]);
   const finishDrag = (_: MouseEvent | TouchEvent | PointerEvent, info: PanInfo) => {
     if (!latest.current.open || !dragging.current) { dragging.current = false; return; }
     dragging.current = false; suppressClickUntil.current = Date.now() + 250;
@@ -151,8 +165,14 @@ export default function ArtworkImageCarousel({ images, children, title, open, ac
   };
 
   return <div className={`artwork-image-carousel${open ? " is-open" : ""}`} role="group" aria-roledescription={open ? "carosello" : undefined} aria-label={`${title} · ${images.length} immagini`} tabIndex={open ? 0 : -1}
+    onPointerDownCapture={(event) => { if (open && onImageClick && (event.target as Element).closest("img")) imageContact.current = { id: event.pointerId, x: event.clientX, y: event.clientY, moved: false }; }}
+    onPointerMoveCapture={(event) => { const contact = imageContact.current; if (contact?.id === event.pointerId && Math.hypot(event.clientX - contact.x, event.clientY - contact.y) > 8) { contact.moved = true; suppressClickUntil.current = Number.POSITIVE_INFINITY; } }}
+    onPointerUpCapture={(event) => { const contact = imageContact.current; if (contact?.id !== event.pointerId) return; if (contact.moved) suppressClickUntil.current = Date.now() + 250; imageContact.current = null; }}
+    onPointerCancelCapture={() => { if (imageContact.current?.moved) suppressClickUntil.current = Date.now() + 250; imageContact.current = null; }}
     onClickCapture={(event) => { if (Date.now() < suppressClickUntil.current) { event.stopPropagation(); event.preventDefault(); } }}
+    onClick={(event) => { const target = event.target as Element; if (open && onImageClick && Date.now() >= suppressClickUntil.current && target.closest("img") && !target.closest("button,a,.artwork-image-controls")) onImageClick(); }}
     onKeyDown={(event) => {
+      if (open && onImageClick && event.key === "Enter" && event.target === event.currentTarget) { event.preventDefault(); event.stopPropagation(); onImageClick(); return; }
       if (!open || !["ArrowLeft", "ArrowRight", "Home", "End"].includes(event.key)) return;
       event.preventDefault(); event.stopPropagation();
       settle(event.key === "Home" ? 0 : event.key === "End" ? images.length - 1 : current + (event.key === "ArrowRight" ? 1 : -1));
@@ -160,7 +180,7 @@ export default function ArtworkImageCarousel({ images, children, title, open, ac
     <motion.div className="artwork-image-ribbon" style={{ x }} drag={open ? "x" : false} dragControls={dragControls} dragConstraints={{ left: geometry.targets[geometry.targets.length - 1] || 0, right: 0 }} dragElastic={.14} dragMomentum={false}
       onDragStart={() => { if (!latest.current.open) return; dragging.current = true; animation.current?.stop(); suppressClickUntil.current = Number.POSITIVE_INFINITY; }} onDragEnd={finishDrag}
       onPointerCancel={() => { if (!dragging.current) return; dragControls.cancel(); dragging.current = false; suppressClickUntil.current = Date.now() + 250; settle(nearest(x.get())); }}>
-      {images.map((url, index) => <motion.div key={url} className={`artwork-image-sheet${index === 0 ? " is-cover" : ""}`} data-image-index={index}
+      {stableImages.map((url, index) => <motion.div key={identities[index]} className={`artwork-image-sheet${index === 0 ? " is-cover" : ""}`} data-image-index={index}
         style={{ ...(index === 0 ? { width: "100%", height: "100%" } : {}), zIndex: images.length - index }}
         variants={index === 0 ? { open: { x: 0, y: 0, rotate: 0, scale: 1 }, closed: { x: 0, y: 0, rotate: 0, scale: 1 } } : geometry.poses[index]}
         animate={sheetControls} transition={transition} initial={open ? "open" : "closed"}>

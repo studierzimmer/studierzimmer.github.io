@@ -52,6 +52,7 @@ import { listPublishedThreeDModels } from "@/services/threeDModelRepository";
 import type { ThreeDModel } from "@/types/threeDModels";
 import ScrambleText from "@/components/navigation/ScrambleText";
 import SectionNavigation from "@/components/navigation/SectionNavigation";
+import QuietLoadingIndicator from "@/components/QuietLoadingIndicator";
 import SiteEditControl, { useInlineSiteEditing } from "@/components/SiteEditControl";
 import { updateThreeDModel } from "@/services/threeDModelRepository";
 import { useSiteContent } from "@/hooks/useSiteContent";
@@ -605,11 +606,11 @@ const watchStudioStyles = `
 }
 `;
 
-function LoadingModel({ label = "..." }: { label?: string }) {
+function LoadingModel({ label }: { label?: string }) {
   return (
     <Html center>
       <div className="whitespace-nowrap rounded-full bg-white/80 px-4 py-2 text-[11px] tracking-[0.16em] text-black/55 backdrop-blur-md">
-        {label}
+        {label || <QuietLoadingIndicator label="Caricamento modello 3D" />}
       </div>
     </Html>
   );
@@ -705,10 +706,6 @@ function ModelLoadingOverlay({
         className="w-full max-w-[260px] bg-transparent px-5 py-4 text-black transition-transform duration-300 motion-reduce:duration-0"
         style={{ transform: `scale(${exiting ? 0 : 1})`, transitionTimingFunction: "cubic-bezier(.22,.88,.3,1)" }}
       >
-        <div className="mb-3 flex items-center justify-between text-[10px] tracking-[0.14em]">
-          <span>...</span>
-          <span className="tabular-nums">{roundedProgress}%</span>
-        </div>
         <div
           className="h-[3px] w-full overflow-hidden bg-black/10"
           role="progressbar"
@@ -718,7 +715,7 @@ function ModelLoadingOverlay({
           aria-valuenow={roundedProgress}
         >
           <div
-            className="h-full origin-left bg-black transition-[width] duration-150 ease-out"
+            className="h-full origin-left bg-black/35 transition-[width] duration-150 ease-out"
             style={{ width: `${displayedProgress}%` }}
           />
         </div>
@@ -1885,7 +1882,7 @@ export default function WatchStudio({
         <SectionNavigation section={category ?? "models"} onIndex={onBack} />
         <p data-blossom className="blossom">{initialModelId ? "Questo modello non è attualmente disponibile." : `Nessun oggetto pubblicato in ${settings.menu_items.find((item) => item.id === category)?.label ?? category}.`}</p>
         {modelListNotice && <p className="max-w-sm text-xs leading-relaxed text-black/50">{modelListNotice}</p>}
-        <button className="border-b border-black/40 py-2 text-xs" onClick={() => void loadModels(true)}>Riprova</button>
+        <button className="border-b border-black/40 py-2 text-xs" onClick={() => void loadModels(true)}>Retry</button>
         {isAdmin && <button className="text-xs" onClick={onLogin}>Gestisci i modelli</button>}
       </main>
     );

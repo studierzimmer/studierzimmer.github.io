@@ -298,7 +298,7 @@ for (const policy of [{ saveData: true }, { effectiveType: "slow-2g" }, { effect
   current = { status: "error", percent: 42, error: "offline" };
   const errorTree = overlay.default({ active: true });
   const errorPanel = errorTree.type(errorTree.props);
-  assert.deepEqual(elements(errorPanel).filter((element) => element.type === "button").map((element) => element.props.children), ["riprova", "ricarica pagina"], "connection failures keep recovery actions without adding a cancel button");
+  assert.deepEqual(elements(errorPanel).filter((element) => element.type === "button").map((element) => element.props.children), ["Retry"], "connection failures retain one English retry action without adding a cancel button");
 }
 const css = read("src/components/ocean/ocean-loading.css");
 assert.match(css, /\.ocean-loading-overlay\s*\{[^}]*position:fixed;\s*inset:0/);

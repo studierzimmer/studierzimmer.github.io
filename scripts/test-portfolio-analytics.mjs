@@ -107,7 +107,7 @@ const jsx = (type, props) => ({ type, props });
 const nodes = (tree, predicate) => Array.isArray(tree) ? tree.flatMap((node) => nodes(node, predicate)) : tree?.props ? [...(predicate(tree) ? [tree] : []), ...nodes(tree.props.children, predicate)] : [];
 const text = (tree) => Array.isArray(tree) ? tree.map(text).join(" ") : tree?.props ? text(tree.props.children) : typeof tree === "string" || typeof tree === "number" ? String(tree) : "";
 {
-  const panel = compile(read("src/components/admin/AdminPortfolioTraffic.tsx"), (id) => { assert.equal(id, "react/jsx-runtime", "presentational counters cannot fetch private data"); return { jsx, jsxs: jsx }; });
+  const panel = compile(read("src/components/admin/AdminPortfolioTraffic.tsx"), (id) => { if (id === "@/components/QuietLoadingIndicator") return { default: "QuietLoadingIndicator" }; assert.equal(id, "react/jsx-runtime", "presentational counters cannot fetch private data"); return { jsx, jsxs: jsx }; });
   const base = { rangeDays: 30, loading: false, error: null, report: null, onRefresh() {} };
   const error = panel.default({ ...base, error: "Offline" }); assert.match(text(error), /Offline/); assert.equal(nodes(error, (node) => node.type === "article").length, 5);
   assert.ok(nodes(error, (node) => node.type === "article").every((metric) => text(metric).includes("—")), "unavailable is never fabricated zero");

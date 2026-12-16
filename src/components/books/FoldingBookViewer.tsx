@@ -29,6 +29,10 @@ import BookRichTextEditor from "@/components/books/BookRichTextEditor";
 import { BOOK_VIEW_MODE_EVENT, bookFoldViewOffset, bookLeafSide, bookSingleViewScale, bookSpreadLeaves, bookSpreadStart, bookViewDragOffset, commitsBookViewDrag, guardBookNativeTap, normalizeBookPointerCoordinates, planBookPageTurn, readBookViewMode, saveBookViewMode, type BookViewMode } from "@/components/books/bookViewMode";
 import "@/components/books/bookViewMode.css";
 
+// Omitted comments must keep their identity across the viewer's own renders.
+// A fresh [] re-runs the idle anchor effect, whose state update renders again.
+const EMPTY_BOOK_COMMENTS: BookComment[] = [];
+
 interface CreatePageCommentRequest {
   title?: string | null;
   bookPageId: string;
@@ -315,7 +319,7 @@ const PageFace = forwardRef<HTMLDivElement, PageFaceProps>(function PageFace(
 export default function FoldingBookViewer({
   book,
   pages,
-  comments = [],
+  comments = EMPTY_BOOK_COMMENTS,
   commentMode = false,
   canManageComments = false,
   initialPage = 0,

@@ -1,3 +1,4 @@
+import QuietLoadingIndicator from "@/components/QuietLoadingIndicator";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { deleteBookComment, listAdminBookComments, updateBookComment } from "@/services/bookCommentRepository";
 import { listBookPages } from "@/services/bookRepository";
@@ -228,7 +229,7 @@ export default function AdminBookCommentsManager({ books, selectedBookId, select
       <label className="admin-comments-search">Cerca<input type="search" value={search} onChange={(event) => setSearch(event.target.value)} placeholder="Titolo, testo, libro o numero pagina" /></label>
     </div>
     <p className="admin-comments-count" aria-live="polite">{filtered.length} di {comments.length} commenti{dirtyCount ? ` · ${dirtyCount} con modifiche da salvare` : ""}</p>
-    {loading && <p className="admin-comments-empty" role="status">Caricamento dei commenti…</p>}
+    {loading && <p className="admin-comments-empty" role="status"><QuietLoadingIndicator /></p>}
     {error && <p className="admin-comments-error" role="alert">{error}</p>}
     {pageWarning && <p className="admin-comments-count" role="status">Il numero di alcune pagine non è disponibile. I commenti restano modificabili.</p>}
     {!loading && !error && filtered.length === 0 && <p className="admin-comments-empty">{comments.length ? "Nessun commento corrisponde ai filtri." : "Non ci sono ancora commenti."}</p>}

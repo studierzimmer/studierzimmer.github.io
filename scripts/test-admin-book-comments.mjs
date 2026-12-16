@@ -42,6 +42,7 @@ vm.runInNewContext(js, {
   require: (id) => {
     if (id === "react") return hooks;
     if (id === "react/jsx-runtime") return require("react/jsx-runtime");
+    if (id === "@/components/QuietLoadingIndicator") return { default: function QuietLoadingMock(props) { return React.createElement("span", { role: "status", "aria-label": props.label || "Loading", "data-quiet-loading": true }); } };
     if (id.endsWith(".css")) return {};
     if (id.endsWith("/BookRichTextEditor")) return { default: function RichEditorMock(props) { return React.createElement("textarea", { value: props.body, disabled: props.disabled, "aria-label": props.label, onChange: (event) => props.onChange(event.target.value, richExports.bookRichFromText(event.target.value)) }); } };
     if (id.endsWith("/BookRichText")) return { default: (props) => React.createElement("p", { "data-rich": props.value }, props.body) };

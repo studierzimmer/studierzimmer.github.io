@@ -1,3 +1,4 @@
+import QuietLoadingIndicator from "@/components/QuietLoadingIndicator";
 import { Component, Suspense, useEffect, useMemo, useRef, type ReactNode } from "react";
 import { Canvas, useFrame, useLoader } from "@react-three/fiber";
 import { Environment, Html, useGLTF } from "@react-three/drei";
@@ -91,7 +92,7 @@ export default function ArtworkModelPreview({ model, motion = true }: { model: T
         <ambientLight intensity={1.1} />
         <directionalLight position={[3, 4, 5]} intensity={2.4} />
         <directionalLight position={[-3, 1, -2]} intensity={1.1} />
-        <Suspense fallback={<Html center><span className="artwork-preview-status">...</span></Html>}>
+        <Suspense fallback={<Html center><span className="artwork-preview-status"><QuietLoadingIndicator /></span></Html>}>
           <Environment files={`${import.meta.env.BASE_URL}studio.hdr`} />
           <MovingModel model={model} motion={motion} />
         </Suspense>

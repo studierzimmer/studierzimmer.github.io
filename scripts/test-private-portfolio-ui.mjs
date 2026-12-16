@@ -19,7 +19,7 @@ class Events {
 const manifest = () => ({ book: { title: "Private notebook", format: "square", pages: ["book/0", "book/1"] }, projects: Array.from({ length: 15 }, (_, i) => ({ id: `p${i}`, title: `Project ${i}`, description: `Description ${i}`, images: [`cover/${i}`, `original/${i}`] })) });
 const ast = ts.createSourceFile("PrivatePortfolio.tsx", source, ts.ScriptTarget.Latest, true, ts.ScriptKind.TSX);
 const component = ast.statements.find((node) => ts.isFunctionDeclaration(node) && node.name?.text === "PrivatePortfolio");
-const helperNames = ["pageCount", "pageProjects", "bookInteractionOpen", "mediaFrame", "newPool", "GridPane", "sectionNotebooks", "sectionProjects", "updateSectionProject", "SectionPane", "BookLifetime"];
+const helperNames = ["pageCount", "pageProjects", "wheelSectionDelta", "bookInteractionOpen", "mediaFrame", "newPool", "GridPane", "sectionNotebooks", "sectionProjects", "updateSectionProject", "SectionPane", "BookLifetime"];
 const helperCode = ast.statements.filter((node) => ts.isFunctionDeclaration(node) && helperNames.includes(node.name?.text)).map((node) => node.getText(ast)).join("\n");
 const compile = (code) => ts.transpileModule(code, { compilerOptions: { target: ts.ScriptTarget.ES2020, module: ts.ModuleKind.CommonJS, jsx: ts.JsxEmit.ReactJSX } }).outputText;
 const serviceTree = ts.createSourceFile("repository.ts", fs.readFileSync(new URL("../src/services/privatePortfolioRepository.ts", import.meta.url), "utf8"), ts.ScriptTarget.Latest, true);
@@ -31,13 +31,13 @@ function callback(name, bindings) {
   const statement = component.body.statements.find((node) => ts.isVariableStatement(node) && node.declarationList.declarations.some((declaration) => declaration.name.getText(ast) === name));
   assert.ok(statement, `production callback ${name}`);
   const api = {};
-  vm.runInNewContext(compile(`${statement.getText(ast)}\nexports.value=${name};`), { exports: api, useCallback: (fn) => fn, routeLeaving: { current: false }, ...bindings });
+  vm.runInNewContext(compile(`${statement.getText(ast)}\nexports.value=${name};`), { exports: api, useCallback: (fn) => fn, routeLeaving: { current: false }, selectedRef: { current: null }, cancelHint: () => {}, takeoverHint: () => bindings.position?.get?.() ?? bindings.position?.value ?? 0, PRIVATE_PORTFOLIO_LAB: false, warmGridStart: () => {}, ...bindings });
   return api.value;
 }
 const events = new Events(), document = Object.assign(new Events(), { blocked: false, querySelector() { return this.blocked ? {} : null; } });
 const window = Object.assign(events, { innerWidth: 1200, innerHeight: 900 });
 const helpers = {};
-vm.runInNewContext(compile(`${helperCode}\nexports.value={${helperNames.join(",")}};`), { exports: helpers, window, document, PER_PAGE: 12, AbortController, getPortfolioSections: sectionService.getPortfolioSections, withPortfolioSections: sectionService.withPortfolioSections,
+vm.runInNewContext(compile(`${helperCode}\nexports.value={${helperNames.join(",")}};`), { exports: helpers, window, document, PER_PAGE: 12, PRIVATE_PORTFOLIO_LAB: false, AbortController, getPortfolioSections: sectionService.getPortfolioSections, withPortfolioSections: sectionService.withPortfolioSections,
   require: () => ({ jsx: (type, props) => ({ type, props }), jsxs: (type, props) => ({ type, props }) }),
   clipBookPageRect: (page, clips) => { const r = clips.reduce((r, c) => ({ left: Math.max(r.left, c.left), right: Math.min(r.right, c.right), top: Math.max(r.top, c.top), bottom: Math.min(r.bottom, c.bottom) }), page); return r.right > r.left && r.bottom > r.top ? r : null; },
   bookDeckHit: (point, pages) => pages.some((r) => point.x >= r.left && point.x <= r.right && point.y >= r.top && point.y <= r.bottom) ? "page" : "outside",
@@ -87,6 +87,7 @@ function navigationFixture(mode = "book", page = 0, index = mode === "book" ? 0 
     setSectionBooks(update) { bindings.sectionBooksRef.current = update(bindings.sectionBooksRef.current); }, setSelectedNotebookId: (id) => updates.push(["selected", id]), setViewer: (view) => updates.push(["viewer", view]), setReadyNotebookBookId() {}, setNotebookStage() {}, setAutoOpenBookId() {}, setNotebookListOpen: (open) => updates.push(["list", open]),
     bookInteractionOpen: () => false, errorMessage: (e) => e.message, pageProjects: h.pageProjects,
     ensureMedia(paths) { const result = defer(); requests.push({ paths, result }); return result.promise; },
+    warmGridStart(id, projects, page) { h.pageProjects(projects, page).slice(0, 2).forEach((project) => { void bindings.ensureMedia(project.images).catch(() => updates.push(["card-error", project.id])); }); },
     move(value, target) { const result = defer(); movements.push({ value, target, result }); return result.promise; },
     setMoving: (value) => updates.push(["moving", value]), setTargetSectionIndex: (value) => updates.push(["target", value]), setSectionIndex: (value) => updates.push(["section", value]), setPage: (value) => updates.push(["page", value]), setError: (value) => updates.push(["error", value]),
   };
@@ -94,21 +95,19 @@ function navigationFixture(mode = "book", page = 0, index = mode === "book" ? 0 
 }
 {
   const f = navigationFixture(), pending = f.show(1);
-  assert.equal(f.phase.current, "mode"); assert.equal(f.requests.length, 1); assert.equal(f.requests[0].paths.length, 12);
-  assert.equal(f.movements.length, 0, "outgoing notebook remains until visible covers are ready");
-  f.requests[0].result.resolve({}); await flush(); assert.equal(f.movements[0].target, 1);
+  assert.equal(f.phase.current, "mode"); assert.equal(f.requests.length, 2); assert.equal(f.requests[0].paths.length, 2);
+  assert.equal(f.movements.length, 1, "grid section movement begins before any image bytes resolve"); assert.equal(f.movements[0].target, 1);
   f.movements[0].result.resolve(true); await pending; assert.ok(f.updates.some(([key, value]) => key === "section" && value === 1)); assert.equal(f.phase.current, "idle");
 }
 {
   const f = navigationFixture(), pending = f.show(1);
-  f.pool.current = h.newPool(); f.requests[0].result.resolve({}); await pending;
-  assert.equal(f.movements.length, 0, "access/context replacement cannot resume a stale transition");
+  f.pool.current = h.newPool(); f.movements[0].result.resolve(true); await pending;
+  assert.ok(!f.updates.some(([key]) => key === "section"), "access/context replacement cannot promote a stale transition");
 }
 {
   const f = navigationFixture("grid"), pending = f.nextPage(1);
-  assert.equal(f.requests[0].paths.length, 3, "only the next page's three covers are resolved");
-  assert.ok(f.requests[0].paths.every((path) => path.startsWith("cover/")));
-  f.requests[0].result.resolve({}); await flush(); assert.equal(f.movements[0].target, -1, "horizontal travel is viewport-normalized, not stale pixels");
+  assert.equal(f.requests.length, 2, "only two project warmups start before promotion"); assert.equal(f.requests[0].paths.length, 2);
+  assert.equal(f.movements[0].target, -1, "grid pagination moves immediately even while all image requests remain pending");
   f.movements[0].result.resolve(true); await pending; assert.ok(f.updates.some(([key, value]) => key === "page" && value === 1));
 }
 {
@@ -128,7 +127,7 @@ function navigationFixture(mode = "book", page = 0, index = mode === "book" ? 0 
   vm.runInNewContext(compile(`${declaration.getText(ast)}\nexports.value=GridPane;`), { exports: api,
     useRef: () => ref, useLayoutEffect: (callback) => layouts.push(callback), useTransform: (value, transform) => ({ get: () => transform(value.get()) }),
     motion: { div: "motion.div", article: "motion.article" }, portfolioSpring: {},
-    DecodedImage: "img",
+    DecodedImage: "img", QuietLoadingIndicator: "QuietLoadingIndicator",
     require: () => ({ jsx: (type, props) => ({ type, props }), jsxs: (type, props) => ({ type, props }) }),
   });
   const props = { projects: manifest().projects.slice(0, 12), urls: {}, active: false, offset: 1, progress: { get: () => -1 }, promoting: false, blossoming: true, reduced: false, onOpen() {} };
@@ -156,20 +155,20 @@ function navigationFixture(mode = "book", page = 0, index = mode === "book" ? 0 
   const f = mediaFixture(), pending = f.ensure(["original/0"]); f.alive.current = false; f.finish(0); await assert.rejects(pending, /Accesso annullato/); assert.deepEqual(f.releases, [0]); assert.equal(f.snapshots.length, 0);
 }
 assert.match(source, /if \(!PORTFOLIO_ENABLED \|\| !unlocked\) return;/, "locked access does not begin a manifest read");
-assert.match(source, /getPortfolioSections\(next\)/); assert.match(source, /ensureMedia\(chosen\?\.pages \?\? pageProjects/); assert.doesNotMatch(source, /ensureMedia\([^\n]*flatMap/);
+assert.match(source, /getPortfolioSections\(next\)/); assert.ok(source.includes("chosen ? await ensureMedia(chosen.pages) : owner.urls")); assert.doesNotMatch(source, /ensureMedia\([^\n]*flatMap/);
 assert.match(source, /toViewerBook\(next, assets, chosen\)/); assert.doesNotMatch(source, /const\s+viewer\s*=\s*useMemo/, "the rendered original-page snapshot is never rebuilt from transient URL/gesture state");
 assert.match(source, /onBookPageChange=\{handleBookPageChange\}/); assert.match(source, /bookDeckEntry\(memory.pages, selected, snapshot.pages.length\).page/);
 assert.match(source, /bookPanel.current.inert = mode !== "book" \|\| moving \|\| !!selectedId/);
-assert.match(source, /if \(!detailOpen \|\| !dialog.current \|\| editing\) return/); assert.match(source, /<ProjectModal onClose=/);
+assert.match(source, /PRIVATE_PORTFOLIO_LAB && selectedId/); assert.match(source, /<ProjectModal onClose=/);
 assert.match(source, /if \(savingRef.current \|\| !isPortfolioEditor\(isAdmin\)\) return/);
 assert.doesNotMatch(source, /lockPortfolio|private-mode-toggle|Pagina precedente|Pagina successiva|>precedente<|>successiva</, "private navigation exposes no mode/lock/pager actions");
-assert.match(source, /<SectionNavigation section="portfolio"[^\n]+\/>/); assert.match(source, /private-pagination" role="status"/);
+assert.match(source, /<SectionNavigation section="portfolio"[^\n]+\/>/); assert.ok(/private-pagination"[^\n]+role="status"/.test(source));
 assert.match(source, /aria-describedby="private-portfolio-gestures"/);
 function productionEffect(owner, tree, marker, bindings) {
   const statement = owner.body.statements.find((node) => ts.isExpressionStatement(node) && ts.isCallExpression(node.expression) && node.expression.expression.getText(tree) === "useEffect" && node.getText(tree).includes(marker));
   assert.ok(statement, `production effect ${marker}`);
   let cleanup;
-  vm.runInNewContext(compile(statement.getText(tree)), { useEffect: (run) => { cleanup = run(); }, routeLeaving: { current: false }, ...bindings });
+  vm.runInNewContext(compile(statement.getText(tree)), { useEffect: (run) => { cleanup = run(); }, routeLeaving: { current: false }, cancelHint: () => {}, takeoverHint: () => bindings.position?.get?.() ?? bindings.position?.value ?? 0, PRIVATE_PORTFOLIO_LAB: false, ...bindings });
   return () => cleanup?.();
 }
 const pointerEvent = (extra = {}) => ({ type: "pointermove", pointerId: 3, pointerType: "mouse", isPrimary: true, button: 0, clientX: 100, clientY: 400, cancelable: true, target: { closest: () => null }, preventDefault() { this.prevented = true; }, stopPropagation() { this.stopped = true; }, stopImmediatePropagation() { this.immediate = true; }, ...extra });
@@ -361,8 +360,8 @@ assert.doesNotMatch(source, /ProjectModal label="Notebook|private-notebook-picke
   assert.deepEqual({ ...memory.current }, { one: 6, two: 2, constructor: 4, ["__proto__"]: 11 }, "incoming/late old-book events cannot overwrite active notebook memory");
   assert.equal(deckApi.bookDeckEntry(memory.current, "constructor", 30).page, 4); assert.equal(deckApi.bookDeckEntry(memory.current, "__proto__", 30).page, 11); assert.equal(Object.getPrototypeOf(memory.current), null);
 }
-assert.match(source, /listControls="private-notebook-list" listLabel="Scegli un notebook del Portfolio"/);
-assert.match(source, /className="private-portfolio-page public-book-shell is-sketches"/);
+assert.match(source, /listControls="private-notebook-list" listLabel="Choose a Portfolio notebook"/);
+assert.ok(source.includes("private-portfolio-page public-book-shell is-sketches"));
 assert.match(source, /touchAction: notebookListOpen \? "pan-y" : "none"/);
 assert.doesNotMatch(css, /private-book-top-clearance|private-notebook-picker|private-book-panel \.public-book-viewport/, "header/bottom geometry and drawer design come exclusively from public shared styles");
 {
@@ -487,8 +486,10 @@ assert.match(source, /useState\(\(\) => sessionMemory.selectedId\)/);
 {
   const f = navigationFixture("grid", 0, 1), pending = f.show(2);
   assert.ok(f.requests[0].paths.every((path) => path.startsWith("jewelry/")), "second→third navigation prepares only jewelry's private covers");
-  f.requests[0].result.resolve({}); await flush(); assert.equal(f.movements[0].target, 2);
+  assert.equal(f.movements[0].target, 2, "third-section swipe starts with every image request still pending");
   f.movements[0].result.resolve(true); await pending; assert.equal(f.activeSectionId.current, "jewelry"); assert.ok(f.updates.some(([key, value]) => key === "section" && value === 2));
+  assert.equal(f.phase.current, "idle", "third section is interactive before its heavy card downloads finish");
+  f.requests.forEach((request) => request.result.resolve({})); await flush();
   const up = gestureFixture("grid", 0, 1); up.start(pointerEvent()); up.fire("pointermove", { clientY: 280 }); up.fire("pointerup", { clientY: 240 });
   assert.ok(up.actions.some(([key, value]) => key === "show" && value === 2), "upward second-section/background drag reaches the third section"); up.cleanup();
   const down = gestureFixture("grid", 0, 2); down.start(pointerEvent()); down.fire("pointermove", { clientY: 520 }); down.fire("pointerup", { clientY: 560 });
@@ -538,13 +539,13 @@ for (const [mode, index, request] of [["book", 0, -1], ["grid", 2, 99]]) {
 // Render the actual component across state updates and effect cleanup, rather
 // than calling its callbacks in isolation. This mirrors the real empty initial
 // notebook -> empty projects -> populated jewelry document on localhost.
-function renderedPortfolioFixture() {
+function renderedPortfolioFixture(lab = false, deferredMedia = false) {
   const value = sectionService.withPortfolioSections(manifest(), [
     { id: "portfolio-notebooks", title: "Notebooks", kind: "notebook", notebooks: [] },
     { id: "portfolio-projects", title: "Progetti", kind: "grid", projects: [] },
-    { id: "jewelry", title: "jewelry", kind: "grid", projects: Array.from({ length: 19 }, (_, i) => ({ id: `jewel-${i}`, title: `Jewel ${i}`, description: "", images: [`jewelry/${i}`] })) },
+    { id: "jewelry", title: "jewelry", kind: "grid", projects: Array.from({ length: 19 }, (_, i) => ({ id: `jewel-${i}`, title: `Jewel ${i}`, description: "", images: deferredMedia ? Array.from({ length: 7 }, (_, index) => `jewelry/${i}/${index}`) : [`jewelry/${i}`] })) },
   ]);
-  const window = Object.assign(new Events(), { innerWidth: 1200, innerHeight: 900 }), document = Object.assign(new Events(), { hidden: false, querySelector: () => null }), slots = [], timers = new Map(), requests = [];
+  const window = Object.assign(new Events(), { innerWidth: 1200, innerHeight: 900 }), document = Object.assign(new Events(), { hidden: false, blocked: false, querySelector() { return this.blocked ? {} : null; } }), slots = [], timers = new Map(), requests = [], pendingMedia = [];
   let cursor = 0, pending = [], dirty = true, tree, mounted = true, timer = 0;
   const equal = (a, b) => a && b && a.length === b.length && a.every((value, index) => Object.is(value, b[index]));
   const useRef = (initial) => { const index = cursor++; if (!slots[index]) slots[index] = { current: initial }; return slots[index]; };
@@ -558,7 +559,7 @@ function renderedPortfolioFixture() {
   const useMotionValue = (initial) => { const ref = useRef(null); if (!ref.current) ref.current = { value: initial, get() { return this.value; }, set(value) { this.value = value; } }; return ref.current; };
   const react = { useRef, useState, useMemo, useCallback: (fn, deps) => useMemo(() => fn, deps), useEffect, useLayoutEffect: useEffect };
   const jsx = { jsx: (type, props) => ({ type, props }), jsxs: (type, props) => ({ type, props }), Fragment: "Fragment" }, noop = () => {};
-  window.setTimeout = (run) => { timers.set(++timer, run); return timer; }; window.clearTimeout = (id) => timers.delete(id); window.dispatchEvent = () => true;
+  window.setTimeout = (run, delay) => { timers.set(++timer, { run, delay }); return timer; }; window.clearTimeout = (id) => timers.delete(id); window.dispatchEvent = () => true;
   const memory = new Map(), getMemory = (epoch, id) => { if (!memory.has(id)) memory.set(id, { epoch, selectedId: "portfolio-default", pages: Object.create(null), gridPage: 0 }); return memory.get(id); };
   const api = {}, modules = {
     react, "react/jsx-runtime": jsx,
@@ -568,15 +569,18 @@ function renderedPortfolioFixture() {
     "@/components/portfolio/PortfolioAccess": { usePortfolioAccess: () => true, portfolioSpring: {} },
     "@/components/portfolio/privateNotebookSession": { getPrivateNotebookMemory: getMemory },
     "@/hooks/usePrivatePortfolioAnalytics": { default: () => noop },
+    "@/lib/privatePortfolioLab": { PRIVATE_PORTFOLIO_LAB: lab },
+    "@/components/portfolio/usePrivateNotebookHint": { usePrivateNotebookHint: ({ position }) => useMemo(() => ({ cancel: noop, takeover: () => position.get(), restore: noop, layer: null }), [position]) },
+    "@/components/portfolio/ocean/usePrivateOceanEntry": { usePrivateOceanEntry: () => ({ onPointerDownCapture: noop, layer: null, active: false }) },
     "@/components/books/bookDeckState": pureDeck,
     "@/components/books/prepareBookDeck": { prepareBookDeckPages: async () => {} },
     "@/components/books/PublicBookLibrary": { libraryStyles: "" },
     "@/components/admin/PrivatePortfolioManager": { PortfolioProjectEditor: "PortfolioProjectEditor", ProjectModal: "ProjectModal" },
     "@/services/privatePortfolioRepository": { ...sectionService, getPortfolioSessionEpoch: () => 1, isPortfolioEditor: () => false, PORTFOLIO_ENABLED: true, PORTFOLIO_CHANGE: "portfolio-change", readPortfolio: async () => value,
-      resolvePortfolioMedia: async (paths) => { requests.push([...paths]); return { urls: Object.fromEntries(paths.map((path) => [path, `blob:${path}`])), release: noop }; }, savePortfolio: async () => { throw Error("No writes permitted in this fixture"); } },
+      resolvePortfolioMedia: (paths) => { requests.push([...paths]); const assets = { urls: Object.fromEntries(paths.map((path) => [path, `blob:${path}`])), release: noop }; if (!deferredMedia) return Promise.resolve(assets); const pending = defer(); pendingMedia.push({ ...pending, assets }); return pending.promise; }, savePortfolio: async () => { throw Error("No writes permitted in this fixture"); } },
   };
   vm.runInNewContext(compile(source), { exports: api, require: (id) => modules[id] ?? { default: id }, window, document, AbortController, DOMException, CustomEvent: ClaimEvent });
-  const owner = { setPointerCapture: noop, hasPointerCapture: () => false, releasePointerCapture: noop };
+  const owner = { contains: () => true, querySelector: () => null, setPointerCapture: noop, hasPointerCapture: () => false, releasePointerCapture: noop };
   const contentNodes = [];
   const render = () => {
     cursor = 0; pending = []; dirty = false; tree = api.default();
@@ -601,7 +605,20 @@ function renderedPortfolioFixture() {
   };
   const drag = async (direction) => { await beginDrag(direction); await finishDrag(direction); };
   const prepareExit = () => { const preparation = []; window.fire("portfolio:before-exit", new ClaimEvent("portfolio:before-exit", { detail: { pathname: "/portfolio", waitUntil: (promise) => preparation.push(promise) } })); return Promise.all(preparation); };
-  return { settle, drag, beginDrag, finishDrag, prepareExit, cancelExit: () => window.fire("portfolio:before-exit-cancel"), activeSection, requests, contentNodes, cleanup() { mounted = false; slots.forEach((slot) => slot?.cleanup?.()); } };
+  const wheel = async (extra = {}) => { const event = { deltaY: 80, deltaX: 0, deltaMode: 0, ctrlKey: false, target: { closest: () => null }, preventDefault() { this.prevented = true; }, ...extra }; window.fire("wheel", event); await settle(); return event; };
+  const quietWheel = () => { [...timers].forEach(([id, entry]) => { if (entry.delay === 180) { timers.delete(id); entry.run(); } }); };
+  const key = async (value) => { window.fire("keydown", { key: value, target: { closest: () => null }, preventDefault: noop }); await settle(); };
+  const labGrid = () => nodes(tree, "@/components/portfolio/PrivateGridLab").find((node) => node.props.active);
+  const openFirstProject = async () => { const pane = labGrid(); assert.ok(pane); pane.props.onOpen(pane.props.projects[0], { closest: () => ({ querySelector: () => ({ naturalWidth: 400, naturalHeight: 300 }) }), focus: noop }); await settle(); };
+  return { settle, drag, beginDrag, finishDrag, prepareExit, wheel, quietWheel, key, labGrid, openFirstProject, pendingMedia, getTree: () => tree, setZoomBlocked: (value) => { document.blocked = value; }, cancelExit: () => window.fire("portfolio:before-exit-cancel"), activeSection, requests, contentNodes, cleanup() { mounted = false; slots.forEach((slot) => slot?.cleanup?.()); } };
+}
+{
+  const f = renderedPortfolioFixture(true, true); await f.settle(); await f.drag("up"); assert.equal(f.activeSection(), 1); assert.ok(f.pendingMedia.length > 0);
+  assert.equal(Object.keys(f.pendingMedia[0].assets.urls).length, 7);
+  await f.drag("up"); assert.equal(f.activeSection(), 2, "real three-section swipe commits Jewelry while every image promise is still pending");
+  assert.equal(Object.keys(f.labGrid().props.urls).length, 0); await f.key("ArrowRight"); assert.equal(f.labGrid().props.projects[0].id, "jewel-12", "horizontal page promotion also ignores network latency");
+  await f.drag("down"); assert.equal(f.activeSection(), 1, "leaving a loading grid never leaves the mode FSM hung");
+  f.pendingMedia.forEach((entry) => entry.resolve(entry.assets)); await f.settle(); assert.equal(f.activeSection(), 1); assert.ok(!nodes(f.getTree(), "div").some((node) => node.props.className === "private-load-error")); f.cleanup();
 }
 {
   const f = renderedPortfolioFixture(); await f.settle(); assert.equal(f.activeSection(), 0);
@@ -617,6 +634,87 @@ function renderedPortfolioFixture() {
   f.cancelExit(); await f.settle(); await f.drag("up"); assert.equal(f.activeSection(), 1, "canceled route navigation restores normal Portfolio gestures"); f.cleanup();
 }
 const routeSource = fs.readFileSync(new URL("../src/components/navigation/RouteChoreography.tsx", import.meta.url), "utf8");
+{
+  assert.equal(h.wheelSectionDelta({ deltaX: 0, deltaY: 4, deltaMode: 1, ctrlKey: false }, 900), 64);
+  assert.equal(h.wheelSectionDelta({ deltaX: 0, deltaY: -1, deltaMode: 2, ctrlKey: false }, 900), -900);
+  for (const event of [{ deltaX: 20, deltaY: 10, ctrlKey: false }, { deltaX: 0, deltaY: 10, ctrlKey: true }]) assert.equal(h.wheelSectionDelta({ deltaMode: 0, ...event }, 900), 0);
+  const f = renderedPortfolioFixture(true); await f.settle(); assert.ok(!nodes(f.getTree(), "div").some((node) => node.props.className === "private-scroll-hint"), "an empty notebook never flashes an unloaded/static hint");
+  await f.wheel({ deltaY: 20 }); assert.equal(f.activeSection(), 0); await f.wheel({ deltaY: 45 }); assert.equal(f.activeSection(), 1);
+  await f.wheel({ deltaY: 120 }); assert.equal(f.activeSection(), 1, "one inertial burst cannot skip an empty middle section after a React render");
+  assert.ok(!nodes(f.getTree(), "div").some((node) => node.props.className === "private-scroll-hint"));
+  f.quietWheel(); await f.wheel({ deltaY: 4, deltaMode: 1 }); assert.equal(f.activeSection(), 2);
+  await f.key("ArrowRight"); assert.equal(f.labGrid().props.projects[0].id, "jewel-12");
+  assert.equal(f.labGrid().props.promoting, true, "page2 rests on its exact endpoint rather than reattaching a stale offset-1 MotionValue after key rotation");
+  const previewButton = { closest: (selector) => selector === ".private-project-tile" ? {} : null, matches: () => true }, previewTarget = { closest: (selector) => selector === "button" ? previewButton : null };
+  f.quietWheel(); await f.wheel({ deltaY: -1, deltaMode: 2, target: previewTarget }); assert.equal(f.activeSection(), 1, "wheel over a preview/title button navigates sections without touching horizontal pages");
+  f.quietWheel(); await f.wheel(); assert.equal(f.activeSection(), 2); assert.equal(f.labGrid().props.projects[0].id, "jewel-12", "wheel reentry restores the correct section's saved grid page");
+  await f.openFirstProject(); const hiddenHeader = nodes(f.getTree(), "motion.div").find((node) => node.props.className === "private-navigation-frame");
+  assert.equal(hiddenHeader.props["aria-hidden"], true); assert.ok(hiddenHeader.props.animate.x > 1200); assert.ok(f.labGrid().props.selectedId);
+  f.quietWheel(); await f.wheel({ deltaY: -200 }); assert.equal(f.activeSection(), 2, "detail ownership excludes wheel navigation");
+  f.labGrid().props.onClose(); await f.settle(); assert.equal(f.labGrid().props.selectedId, null); assert.equal(nodes(f.getTree(), "motion.div").find((node) => node.props.className === "private-navigation-frame").props["aria-hidden"], false);
+  f.quietWheel(); f.setZoomBlocked(true); await f.wheel({ deltaY: -200 }); assert.equal(f.activeSection(), 2); f.setZoomBlocked(false);
+  await f.wheel({ deltaY: -200, target: { closest: () => ({}) } }); assert.equal(f.activeSection(), 2); f.cleanup();
+}
+{
+  const f = renderedPortfolioFixture(true); await f.settle(); await f.drag("up"); await f.drag("up");
+  const retainedPoses = () => nodes(f.getTree(), "@/components/portfolio/PrivateGridLab").every((node) => node.props.blossoming === true);
+  assert.equal(retainedPoses(), true); await f.beginDrag("down"); assert.equal(retainedPoses(), true, "offscreen neighbouring cards retain dimensions instead of replaying a scale-zero entry");
+  await f.finishDrag("down"); assert.equal(f.activeSection(), 1); assert.equal(retainedPoses(), true); await f.settle(); assert.equal(f.activeSection(), 1, "return from Jewelry commits one section spring, without a second tile blossom/hint"); f.cleanup();
+}
+const gridSource = fs.readFileSync(new URL("../src/components/portfolio/PrivateGridLab.tsx", import.meta.url), "utf8"), gridAst = ts.createSourceFile("PrivateGridLab.tsx", gridSource, ts.ScriptTarget.Latest, true, ts.ScriptKind.TSX), gridHelpers = {};
+vm.runInNewContext(compile(`${gridAst.statements.find((node) => ts.isFunctionDeclaration(node) && node.name?.text === "projectMediaFrame").getText(gridAst)}\nexports.projectMediaFrame=projectMediaFrame;`), { exports: gridHelpers });
+{
+  const slot = { left: 103, top: 127, width: 110, height: 140 };
+  for (const ratio of [.4, 1, 2.8]) for (const viewport of [{ w: 320, h: 850 }, { w: 1440, h: 900 }]) {
+    const sourceFrame = gridHelpers.projectMediaFrame(ratio, slot, viewport, false), centered = gridHelpers.projectMediaFrame(ratio, slot, viewport, true);
+    assert.ok(Math.abs(sourceFrame.width / sourceFrame.height - ratio) < 1e-10); assert.ok(Math.abs(centered.width / centered.height - ratio) < 1e-10);
+    assert.equal(slot.left + centered.left, (viewport.w - centered.width) / 2); assert.ok(sourceFrame.width <= slot.width && sourceFrame.height <= slot.height);
+  }
+  const api = {}, refs = [{ current: { inert: false } }, { current: { getBoundingClientRect: () => slot } }, { current: { getBoundingClientRect: () => ({ left: 103, top: 274, width: 110 }) } }, { current: () => {} }], effects = [];
+  let stateIndex = 0, refIndex = 0, returned = 0;
+  const bounds = { ...slot, titleLeft: 103, titleTop: 274, titleWidth: 110 }, jsx = { jsx: (type, props) => ({ type, props }), jsxs: (type, props) => ({ type, props }) };
+  vm.runInNewContext(compile(gridAst.statements.find((node) => ts.isFunctionDeclaration(node) && node.name?.text === "PrivateProjectTile").getText(gridAst)), { exports: api, projectMediaFrame: gridHelpers.projectMediaFrame, portfolioSpring: {}, PrivateLabProjectMedia: "PrivateLabProjectMedia", QuietLoadingIndicator: "QuietLoadingIndicator", motion: { article: "article", div: "motion.div", button: "motion.button" },
+    useRef: () => refs[refIndex++], useState: () => [[2, "blob:a", bounds][stateIndex++], () => {}], useLayoutEffect: (run) => effects.push(run), require: () => jsx,
+  });
+  const render = (patch = {}) => { stateIndex = 0; refIndex = 0; effects.length = 0; return api.PrivateProjectTile({ project: { id: "j", title: "A very long jewelry title", images: ["a", "b"] }, sectionId: "jewelry", index: 1, urls: { a: "blob:a", b: "blob:b" }, selected: false, detailOpen: false, hasDetail: false, active: true, blossoming: true, reduced: false, viewport: { w: 1200, h: 900 }, onOpen() {}, onReturned() { returned++; }, ...patch }); };
+  const closed = render(), expanded = render({ selected: true, detailOpen: true, hasDetail: true }), folding = render({ selected: true, detailOpen: false, hasDetail: true });
+  const media = (tree) => nodes(tree, "PrivateLabProjectMedia")[0], frame = (tree) => nodes(tree, "motion.div").find((node) => node.props.className === "private-project-media");
+  assert.equal(media(closed).props.open, false); assert.equal(media(expanded).props.open, true); assert.equal(media(folding).props.open, false); assert.equal(media(expanded).props.sectionId, "jewelry");
+  assert.equal(nodes(expanded, "PrivateLabProjectMedia").length, 1, "one persistent media/carousel node owns folded previews, enlarged detail and the folding return");
+  assert.equal(frame(closed).props.layout, true); assert.equal(frame(folding).props.style.left, frame(closed).props.style.left); frame(folding).props.onLayoutAnimationComplete(); assert.equal(returned, 1);
+  const copyGroup = (tree) => nodes(tree, "motion.div").find((node) => node.props.className === "private-project-grid-copy");
+  assert.equal(copyGroup(expanded).props.style.width, copyGroup(closed).props.style.width, "source title retains its measured wrapping width while moving");
+  const away = render({ hasDetail: true }); assert.ok(Math.abs(away.props.animate.x) > 1200); effects[1](); assert.equal(refs[0].current.inert, true);
+  assert.ok(Math.abs(copyGroup(expanded).props.animate.x) > 1200);
+  const pending = render({ urls: { a: "blob:a" } }); assert.equal(nodes(pending, "PrivateLabProjectMedia").length, 0); assert.equal(nodes(pending, "QuietLoadingIndicator").length, 1);
+  let retries = 0; const failed = render({ urls: {}, loadError: "Offline", onRetry: () => retries++ }); nodes(failed, "button").find((node) => text(node) === "Retry").props.onClick(); assert.equal(retries, 1);
+  const parentApi = {}, projectItems = Array.from({ length: 4 }, (_, index) => ({ id: `p${index}`, title: `Title ${index}`, images: ["a", "b"] }));
+  vm.runInNewContext(compile(gridAst.statements.find((node) => ts.isFunctionDeclaration(node) && node.name?.text === "PrivateGridLab").getText(gridAst)), { exports: parentApi, useState: () => [166.55, () => {}], useRef: () => ({ current: {} }), useTransform: () => ({ get: () => "0%" }), useLayoutEffect: (run) => run(), motion: { div: "motion.div" }, PrivateProjectTile: "PrivateProjectTile", portfolioSpring: {}, require: () => jsx });
+  const parentProps = { projects: projectItems, sectionId: "jewelry", urls: { a: "blob:a", b: "blob:b" }, active: true, offset: 0, progress: {}, promoting: false, blossoming: true, reduced: false, selectedId: "p1", detailOpen: true, viewport: { w: 600, h: 948 }, dialogRef: { current: null }, onOpen() {}, onClose() {}, onReturned() {}, feedback: null };
+  const currentPage = parentApi.default(parentProps);
+  for (const child of nodes(currentPage, "PrivateProjectTile")) {
+    const tile = render(child.props), title = copyGroup(tile), home = child.props.index % 3 * 190;
+    const translatedLeft = home + tile.props.animate.x + title.props.animate.x;
+    assert.ok(translatedLeft + 110 < 0 || translatedLeft > 600, "real parent+child title transforms cannot cancel and reappear during detail");
+    if (!child.props.selected) assert.ok(home + tile.props.animate.x + 110 < 0 || home + tile.props.animate.x > 600, "nonselected media and bars inherit exactly one outside-viewport transform");
+  }
+  const neighbor = parentApi.default({ ...parentProps, active: false, offset: 1 }); assert.equal(neighbor.props.style.visibility, "hidden", "an offset next page cannot leak translated titles/bars back into the viewport");
+  const promoted = parentApi.default({ ...parentProps, promoting: true, offset: 0, progress: { value: -1 } }); assert.equal(promoted.props.style.x, "0%", "promoted horizontal page holds its exact endpoint independently of a stale -1 drag projection");
+  assert.ok(nodes(currentPage, "PrivateProjectTile").every((node) => node.props.copyVisible === true), "detail copy is delegated to the media only after real centering completes");
+  assert.equal(nodes(currentPage, "motion.div").filter((node) => node.props.className === "private-lab-central-title").length, 0, "no duplicate external title can overlap carousel controls");
+}
+assert.ok(/\.is-portfolio-lab \.private-grid \{[^}]*repeat\(3/.test(css)); assert.ok(css.includes("gap: 3px")); assert.ok(css.includes("--private-preview-font-size: 11px")); assert.ok(css.includes("--private-preview-font-size: 12px")); assert.ok(css.includes("-webkit-line-clamp: 2")); assert.ok(css.includes("color: #808080"));
+assert.ok(!/private-detail-close|>progetti<|>×</.test(gridSource));
+{
+  const api = {}, dialogRef = { current: null }, element = { inert: false }, project = { id: "j", title: "J", description: "text", images: ["a"] }, jsx = { jsx: (type, props) => ({ type, props }), jsxs: (type, props) => ({ type, props }) };
+  let closed = 0;
+  vm.runInNewContext(compile(gridAst.statements.find((node) => ts.isFunctionDeclaration(node) && node.name?.text === "PrivateGridLab").getText(gridAst)), { exports: api, useState: () => [null, () => {}], useRef: () => ({ current: element }), useTransform: () => ({ get: () => "0%" }), useLayoutEffect: (run) => run(), motion: { div: "motion.div" }, PrivateProjectTile: "PrivateProjectTile", portfolioSpring: {}, require: () => jsx });
+  const tree = api.default({ projects: [project], sectionId: "jewelry", urls: {}, active: true, offset: 0, progress: {}, promoting: false, blossoming: true, reduced: false, selectedId: "j", detailOpen: true, viewport: { w: 1200, h: 900 }, dialogRef, onClose: () => closed++, feedback: null });
+  const backdrop = nodes(tree, "div").find((node) => node.props.className === "private-lab-detail-backdrop"), target = {};
+  backdrop.props.onClick({ target: {}, currentTarget: target }); assert.equal(closed, 0, "media/text/control clicks cannot dismiss a project through bubbling");
+  backdrop.props.onClick({ target, currentTarget: target }); assert.equal(closed, 1, "only the explicit empty backdrop closes the local detail");
+  assert.equal(nodes(tree, "button").length, 0); assert.equal(dialogRef.current, element); assert.equal(tree.props.role, "dialog");
+}
 function privateRouteExitFixture(reduced = false) {
   const effects = [], animations = [], updates = [], preparation = defer(), displayed = { key: "old", pathname: "/portfolio" }, next = { key: "new", pathname: "/" };
   const element = (id, parent = null, hidden = false) => ({ id, parentElement: { closest: () => parent }, closest: () => hidden ? {} : null,

@@ -8,6 +8,7 @@ import { listPublishedCharacters } from "@/services/characterRepository";
 import type { Character3D } from "@/types/characters3d";
 import OceanEnvironmentEditor from "@/components/ocean/OceanEnvironmentEditor";
 import OceanInlineText from "@/components/ocean/OceanInlineText";
+import QuietLoadingIndicator from "@/components/QuietLoadingIndicator";
 import { useOceanControlsTransition } from "@/components/ocean/useOceanControlsTransition";
 import { normalizeOceanEnvironment, OCEAN_ENVIRONMENT_EVENT } from "@/types/oceanEnvironment";
 import { DEFAULT_OCEAN_LABELS, normalizeOceanLabels, type OceanLabels } from "@/types/oceanText";
@@ -295,7 +296,7 @@ export default function OceanPage() {
         </> : <><button aria-label={labels.exit.trim() || DEFAULT_OCEAN_LABELS.exit} onClick={() => navigate("/")}>{labels.exit}</button><button aria-label={labels.figure.trim() || DEFAULT_OCEAN_LABELS.figure} data-ocean-panel-toggle aria-expanded={figuresOpen} aria-controls={figuresId} onClick={() => setFiguresOpen((current) => !current)}>{labels.figure}</button><AnimatePresence initial={false}>{started && cameraState.detached && <motion.button key="recenter" aria-label="Riporta la camera dietro la figura" disabled={cameraState.returning || controlsTransition.phase !== "visible"} initial={{ scale: 0 }} animate={{ scale: 1 }} exit={{ scale: 0 }} transition={{ type: "spring", stiffness: 380, damping: 18, mass: .8 }} onClick={controlsTransition.begin}>Re-Center</motion.button>}</AnimatePresence>{started && activeCharacterKind === "ship" && <button aria-label="Riporta la nave in superficie" onClick={() => { if (exitingRef.current || controlsTransition.busy()) return; send("ocean-audio-unlock"); send("ocean-ship-surface"); }}>Surface</button>}</>}</div></div>
         {!editing && <>
         <AnimatePresence>
-          {figuresOpen && <motion.section key="figures" id={figuresId} data-ocean-control data-ocean-panel className="ocean-figures" aria-label="Figure del mondo" initial={{ y: 36 }} animate={{ y: 0 }} exit={{ y: 36 }} transition={reduced ? { duration: 0 } : introSpring}>{characterError && <p role="status">{labels.figuresUnavailable}</p>}{!characters.length && !characterError && <p>{labels.loadingFigures}</p>}{characters.map((character) => <button key={character.id} onClick={() => { setSelectedCharacter(character); setFiguresOpen(false); }}>{character.name}</button>)}</motion.section>}
+          {figuresOpen && <motion.section key="figures" id={figuresId} data-ocean-control data-ocean-panel className="ocean-figures" aria-label="Figure del mondo" initial={{ y: 36 }} animate={{ y: 0 }} exit={{ y: 36 }} transition={reduced ? { duration: 0 } : introSpring}>{characterError && <p role="status">{labels.figuresUnavailable}</p>}{!characters.length && !characterError && <p><QuietLoadingIndicator label={labels.loadingFigures} /></p>}{characters.map((character) => <button key={character.id} onClick={() => { setSelectedCharacter(character); setFiguresOpen(false); }}>{character.name}</button>)}</motion.section>}
         </AnimatePresence>
         <div data-ocean-control data-blossom className="ocean-movement blossom">
           <div ref={controlsTransition.movement} className="ocean-movement-inner ocean-controls-scale">

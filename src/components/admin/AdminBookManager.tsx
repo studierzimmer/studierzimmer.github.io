@@ -1,3 +1,4 @@
+import QuietLoadingIndicator from "@/components/QuietLoadingIndicator";
 import React, {
   ChangeEvent,
   FormEvent,
@@ -998,10 +999,10 @@ export default function AdminBookManager({
         className="admin-manager-content admin-section-surface"
       >
       {managerSection === "portfolio" ? (
-        <main className="mx-auto w-full max-w-[1300px] px-5 pb-12 sm:px-8"><Suspense fallback={<p role="status">Caricamento…</p>}><PrivatePortfolioManager /></Suspense></main>
+        <main className="mx-auto w-full max-w-[1300px] px-5 pb-12 sm:px-8"><Suspense fallback={<p role="status"><QuietLoadingIndicator /></p>}><PrivatePortfolioManager /></Suspense></main>
       ) : managerSection === "sito" || managerSection === "artworks" ? (
         <main className="mx-auto w-full max-w-[1300px] px-5 pb-12 sm:px-8">
-          <Suspense fallback={<p role="status">Caricamento…</p>}>
+          <Suspense fallback={<p role="status"><QuietLoadingIndicator /></p>}>
             {managerSection === "sito" ? <AdminSiteSettings /> : <AdminArtworkManager />}
           </Suspense>
         </main>
@@ -1127,7 +1128,7 @@ export default function AdminBookManager({
             </div>
 
             {loadingBooks ? (
-              <p className="text-[14px]">...</p>
+              <p className="text-[14px]"><QuietLoadingIndicator /></p>
             ) : books.length === 0 ? (
               <p className="text-[14px] leading-relaxed text-black/60">
                 No books yet. Create
@@ -1229,7 +1230,7 @@ export default function AdminBookManager({
                 <button type="button" role="tab" aria-selected={bookEditorPanel === "comments"} aria-controls="admin-book-comments" id="admin-book-comments-tab" onClick={() => { setCommentsOpened(true); setBookEditorPanel("comments"); }}>Commenti</button>
               </div>
               <div id="admin-book-comments" role="tabpanel" aria-labelledby="admin-book-comments-tab" hidden={bookEditorPanel !== "comments"}>
-                {commentsOpened && <Suspense fallback={<p role="status">Caricamento dei commenti…</p>}><AdminBookCommentsManager books={books} selectedBookId={selectedBookId} selectedPages={pages} /></Suspense>}
+                {commentsOpened && <Suspense fallback={<p role="status"><QuietLoadingIndicator /></p>}><AdminBookCommentsManager books={books} selectedBookId={selectedBookId} selectedPages={pages} /></Suspense>}
               </div>
               <form hidden={bookEditorPanel !== "settings"} onSubmit={handleSaveBook} id="admin-book-settings" role="tabpanel" aria-labelledby="admin-book-settings-tab" className="admin-editor-form">
                 <details className="admin-editor-group" open>
@@ -1319,7 +1320,7 @@ export default function AdminBookManager({
                     }
                   >
                     {uploadProgress
-                      ? `Caricamento ${uploadProgress}`
+                      ? <QuietLoadingIndicator label={`Loading ${uploadProgress}`} />
                       : `Carica ${
                           selectedFiles.length ||
                           ""
@@ -1334,7 +1335,7 @@ export default function AdminBookManager({
                 </details>
 
                 {loadingPages ? (
-                  <p>...</p>
+                  <p><QuietLoadingIndicator /></p>
                 ) : pages.length === 0 ? (
                   <div className="border border-black/15 p-8 text-center text-black/50">
                     THIS FOLDER IS EMPTY

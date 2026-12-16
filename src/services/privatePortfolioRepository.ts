@@ -1,5 +1,7 @@
 import { supabase, supabaseConfigured } from "@/lib/supabase";
 import { automaticAnalyticsTrafficExclusion } from "@/lib/analyticsTrafficExclusion";
+import { PRIVATE_PORTFOLIO_LAB } from "@/lib/privatePortfolioLab";
+import { createPrivateMediaCache, privateMediaLimits, type PrivateMediaLease } from "@/lib/privatePortfolioMediaCache";
 import type { Book, BookPage, BookPageFormat } from "@/types/books";
 
 const loopback = typeof window !== "undefined" && automaticAnalyticsTrafficExclusion(false, window.location.hostname) === "local";
@@ -52,6 +54,29 @@ let adminRevision = 0;
 let expiryTimer: ReturnType<typeof setTimeout> | undefined;
 let armedSession = "";
 const mediaReleases = new Set<() => void>();
+let guestMediaCache: ReturnType<typeof createPrivateMediaCache> | null = null;
+let guestMediaEpoch = -1;
+function clearGuestMediaCache() { guestMediaCache?.clear(); guestMediaCache = null; guestMediaEpoch = -1; }
+function guestCache(token: string) {
+  if (!guestMediaCache || guestMediaEpoch !== revision) {
+    clearGuestMediaCache(); guestMediaEpoch = revision;
+    const connection = typeof navigator === "undefined" ? undefined : (navigator as Navigator & { connection?: { saveData?: boolean; effectiveType?: string } }).connection;
+    const slow = Boolean(connection?.saveData || /^(slow-)?2g$/.test(connection?.effectiveType ?? ""));
+    const mobile = () => typeof window !== "undefined" && window.innerWidth < 768;
+    guestMediaCache = createPrivateMediaCache({ ...privateMediaLimits(mobile(), slow), concurrency: () => privateMediaLimits(mobile(), Boolean(connection?.saveData || /^(slow-)?2g$/.test(connection?.effectiveType ?? ""))).concurrency, load: (path, signal) => downloadGuestMedia(token, path, signal) });
+  }
+  return guestMediaCache;
+}
+/** Authenticated in-memory warmup only. Never creates a public URL or a Canvas. */
+export async function prefetchPortfolioMedia(path: string, signal?: AbortSignal, pin = false): Promise<PrivateMediaLease> {
+  if (!PRIVATE_PORTFOLIO_LAB || PORTFOLIO_DEMO || !PRIVATE_PATH.test(path)) throw new Error("Private preloading is unavailable.");
+  const token = session()?.token;
+  if (!token) throw new Error("Sessione scaduta.");
+  return guestCache(token).acquire(path, { signal, pin, foreground: false });
+}
+export function privatePortfolioMediaCacheUsage() {
+  return guestMediaCache?.usage() ?? { bytes: 0, paths: 0, pending: 0, running: 0, maxBytes: 0 };
+}
 
 function notify() { if (typeof window !== "undefined") window.dispatchEvent(new Event(PORTFOLIO_CHANGE)); }
 function stored(key: string): string | null { try { return window.sessionStorage.getItem(key); } catch { return null; } }
@@ -64,6 +89,7 @@ store(TOKEN_KEY, null);
 function releaseMedia() { [...mediaReleases].forEach((release) => release()); }
 function setSession(next: Session | null, announce = true) {
   revision++;
+  clearGuestMediaCache();
   releaseMedia();
   volatileSession = next;
   store(TOKEN_KEY, null);
@@ -314,12 +340,14 @@ export async function resolvePortfolioMedia(paths: string[], admin: boolean, sig
   if (!admin && !token) throw new Error("Sessione scaduta.");
   const epoch = revision, ownerEpoch = adminRevision;
   const urls: Record<string, string> = {}, owned = new Set<string>();
+  const cacheLeases = new Set<() => void>();
   const downloadController = new AbortController();
   let released = false;
   const release = () => {
     released = true;
     downloadController.abort();
     owned.forEach((url) => URL.revokeObjectURL(url)); owned.clear();
+    cacheLeases.forEach(release => release()); cacheLeases.clear();
     mediaReleases.delete(release); signal?.removeEventListener("abort", release);
   };
   const assertCurrent = () => {
@@ -340,9 +368,13 @@ export async function resolvePortfolioMedia(paths: string[], admin: boolean, sig
       const batch = await Promise.allSettled(unique.slice(index, index + 4).map(async (path) => {
         assertCurrent();
         if (PORTFOLIO_DEMO && path.startsWith("local:")) { urls[path] = path.slice(6); return; }
-        const blob = PORTFOLIO_DEMO ? await readLocal<Blob>(path) : admin
-          ? checked(await storage!.download(path, {}, { signal: downloadController.signal, cache: "no-store" }))
-          : await downloadGuestMedia(token!, path, downloadController.signal);
+        let blob: Blob | undefined;
+        if (PORTFOLIO_DEMO) blob = await readLocal<Blob>(path);
+        else if (admin) blob = checked(await storage!.download(path, {}, { signal: downloadController.signal, cache: "no-store" }));
+        else if (PRIVATE_PORTFOLIO_LAB) {
+          const lease = await guestCache(token!).acquire(path, { signal: downloadController.signal, foreground: true });
+          cacheLeases.add(lease.release); blob = lease.blob;
+        } else blob = await downloadGuestMedia(token!, path, downloadController.signal);
         assertCurrent();
         if (!(blob instanceof Blob) || !blob.size) throw new Error("Immagine non disponibile.");
         const url = URL.createObjectURL(blob); owned.add(url); urls[path] = url;

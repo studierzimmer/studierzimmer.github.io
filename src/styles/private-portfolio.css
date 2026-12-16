@@ -9,6 +9,9 @@
 img.private-hold-leaf { display: block; }
 .private-hold-text { color: var(--portfolio-hold-ink, var(--portfolio-hold-base-ink, currentColor)); }
 [data-portfolio-holding] .private-hold-leaf, [data-portfolio-returning] .private-hold-leaf { will-change: transform; }
+/* Letter motion during the Portfolio unlock gesture. */
+[data-portfolio-chaos] .private-hold-leaf { will-change: transform; }
+[data-portfolio-chaos] .private-hold-text { text-shadow: var(--portfolio-hold-trail, none); }
 .portfolio-home .portfolio-menu-item:focus, .portfolio-home .portfolio-menu-item:focus-visible { outline: none; box-shadow: none; text-decoration: none; }
 @media (prefers-reduced-motion: reduce) { .private-hold-leaf { transform: none !important; will-change: auto !important; } }
 .private-password-overlay { position: fixed; inset: 0; z-index: 450; display: grid; place-items: center; padding: 24px; overflow-y: auto; background: rgb(0 0 0 / .1); backdrop-filter: blur(8px); user-select: none; -webkit-user-select: none; -webkit-tap-highlight-color: transparent; }
@@ -31,6 +34,30 @@ img.private-hold-leaf { display: block; }
 .private-project-preview { flex: 1; min-height: 0; width: 100%; padding: 0; display: flex; justify-content: flex-end; align-items: flex-end; overflow: hidden; }
 .private-project-preview img { width: 100%; height: 100%; object-fit: contain; object-position: right bottom; }
 .private-project-title { text-align: right; font-size: 14px; line-height: 1.3; overflow: hidden; white-space: nowrap; text-overflow: ellipsis; }
+.is-portfolio-lab { --private-preview-font-size: 12px; }
+.private-navigation-frame { position: absolute; inset: 0; z-index: 310; pointer-events: none; }
+.private-grid-page.is-lab .private-grid { z-index: 70; pointer-events: none; }
+.private-grid-page.is-lab:focus, .private-grid-page.is-lab:focus-visible { outline: none; box-shadow: none; }
+.private-project-tile.is-lab { position: relative; pointer-events: auto; overflow: visible; }
+.private-project-tile.is-lab[aria-hidden=true] { pointer-events: none; }
+.private-project-tile.is-lab.is-selected { pointer-events: none; }
+.private-project-tile.is-selected .private-project-media { pointer-events: auto; }
+.private-project-preview.is-lab { position: relative; flex: 1; min-height: 0; overflow: visible; }
+.private-project-media { position: absolute; overflow: visible; transform-origin: center; }
+.private-project-loading { position: absolute; inset: 0; display: grid; place-items: center; }
+.private-project-preview.is-lab > .private-project-open { right: auto; bottom: auto; }
+.private-project-preview.is-lab > .private-project-open:disabled { visibility: hidden; }
+.private-project-title-slot { position: relative; flex: 0 0 calc(var(--private-preview-font-size) * 2.3); min-height: 0; margin-top: 18px; }
+.private-project-tile.is-lab .private-project-title { position: absolute; padding: 0; min-height: 0; font-family: SuisseIntl,sans-serif; font-size: var(--private-preview-font-size); line-height: 1.15; white-space: normal; display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; overflow: hidden; text-align: right; }
+.private-lab-detail-backdrop { position: absolute; inset: 0; z-index: 60; cursor: default; }
+.private-lab-detail-ui { position: absolute; inset: 0; z-index: 80; pointer-events: none; }
+.private-lab-detail-ui button, .private-lab-detail-description { pointer-events: auto; }
+.private-lab-central-title { position: absolute; left: 50%; translate: -50% 0; width: min(640px,calc(100vw - 40px)); font-size: var(--private-preview-font-size); line-height: 1.15; max-height: 2.3em; display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; overflow: hidden; text-align: center; pointer-events: auto; }
+.private-lab-detail-description { position: absolute; top: 82%; left: 50%; width: min(640px, calc(100vw - 40px)); max-height: 16%; overflow-y: auto; overscroll-behavior: contain; touch-action: pan-y; translate: -50% 0; font-size: var(--private-preview-font-size); line-height: 1.4; text-align: center; }
+.private-lab-detail-description p { margin: 0; white-space: pre-wrap; }
+.private-scroll-hint { position: absolute; z-index: 3; bottom: max(82px,calc(env(safe-area-inset-bottom) + 70px)); left: 50%; translate: -50% 0; display: grid; justify-items: center; color: #808080; font-size: var(--private-preview-font-size); pointer-events: none; }
+@media (max-width: 899px) { .is-portfolio-lab .private-grid { grid-template-columns: repeat(3,minmax(0,1fr)); grid-template-rows: repeat(4,minmax(0,1fr)); column-gap: 5px; row-gap: 5px; } }
+@media (max-width: 600px) { .is-portfolio-lab { --private-preview-font-size: 11px; } .is-portfolio-lab .private-grid { width: calc(100vw - 20px); grid-template-columns: repeat(3,minmax(0,1fr)); grid-template-rows: repeat(4,minmax(0,1fr)); gap: 3px; } .is-portfolio-lab .private-project-tile { gap: 3px; } }
 .private-pagination { position: absolute; bottom: max(12px, env(safe-area-inset-bottom)); left: 50%; transform: translateX(-50%); font-size: 14px; pointer-events: none; user-select: none; }
 .private-portfolio-page:focus { outline: none; }
 .private-status { position: absolute; top: 50%; left: 50%; transform: translate(-50%, -50%); max-width: calc(100vw - 40px); text-align: center; font-size: 16px; }

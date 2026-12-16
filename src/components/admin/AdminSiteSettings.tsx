@@ -1,5 +1,6 @@
 import { useEffect, useState, type ReactNode } from "react";
 import { Check, ChevronDown, Loader2, RotateCcw, Upload } from "lucide-react";
+import QuietLoadingIndicator from "@/components/QuietLoadingIndicator";
 import defaultLogo from "@/Portrait/WolfyLight.gif";
 import { useSiteContent } from "@/hooks/useSiteContent";
 import { DEFAULT_SITE_SETTINGS, LOCAL_CONTENT_MODE, uploadSiteAsset } from "@/services/siteContentRepository";
@@ -164,12 +165,12 @@ export default function AdminSiteSettings({ section }: AdminSiteSettingsProps) {
         <p className="mt-2 text-[12px] leading-relaxed text-black/55">
           {LOCAL_CONTENT_MODE ? "Modifica una sezione alla volta. Le bozze restano in questo browser, senza pubblicare il sito." : "Modifica una sezione alla volta, poi salva per aggiornare il sito."}
         </p>
-        {error && <div role="status" className="mt-3 border border-amber-700/20 bg-amber-50 p-3 text-[12px] leading-relaxed text-amber-900">{error}<button type="button" onClick={() => void reload()} className="mt-2 block min-h-11 px-1">Riprova</button></div>}
+        {error && <div role="status" className="mt-3 border border-amber-700/20 bg-amber-50 p-3 text-[12px] leading-relaxed text-amber-900">{error}<button type="button" onClick={() => void reload()} className="mt-2 block min-h-11 px-1">Retry</button></div>}
       </div>
 
       {!section && <nav className="mb-6 grid grid-cols-4 border-b border-black/15" aria-label="Sezione impostazioni sito">{sectionOptions.map((option) => <button key={option.id} type="button" aria-current={selectedSection === option.id ? "page" : undefined} onClick={() => setActiveSection(option.id)} className={`min-h-12 border-b px-1 py-3 text-[13px] ${selectedSection === option.id ? "border-black text-black" : "border-transparent text-black/45"}`}>{option.label}</button>)}</nav>}
 
-      {loading && <p className="mb-4 flex items-center gap-2 text-[12px] text-black/50"><Loader2 className="h-3 w-3 animate-spin" /> Caricamento delle impostazioni…</p>}
+      {loading && <p className="mb-4 flex items-center gap-2"><QuietLoadingIndicator label="Loading settings" /></p>}
 
       <fieldset disabled={saving} className="min-w-0 space-y-6 border-0 p-0 pb-4 disabled:opacity-70">
         {show("splash") && <section aria-labelledby="site-logo-heading" className="space-y-4">

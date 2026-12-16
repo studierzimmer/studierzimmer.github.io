@@ -16,6 +16,7 @@ import {
 } from "@/services/analyticsRepository";
 import AdminHourlyTraffic, { AnalyticsTrafficExclusionControl } from "./AdminHourlyTraffic";
 import AdminPortfolioTraffic from "./AdminPortfolioTraffic";
+import QuietLoadingIndicator from "@/components/QuietLoadingIndicator";
 import { portfolioAnalyticsLabel } from "@/lib/portfolioAnalytics";
 import { ANALYTICS_TRAFFIC_EXCLUSION_EVENT, readAnalyticsTrafficExclusion, setAnalyticsTrafficExcluded } from "@/services/analyticsTracker";
 
@@ -253,7 +254,7 @@ export default function AdminAnalyticsInfo() {
             disabled={loading}
             className="border border-black/35 px-3 py-2 transition-transform hover:scale-[1.03] active:scale-[0.98] disabled:opacity-40"
           >
-            {loading ? "..." : "REFRESH"}
+            {loading ? <QuietLoadingIndicator label="Refreshing statistics" /> : "REFRESH"}
           </button>
         </div>
       </div>
@@ -275,7 +276,7 @@ export default function AdminAnalyticsInfo() {
           >
             <p className="text-[11px] text-black/50">{label}</p>
             <p className="mt-5 truncate text-[clamp(24px,3vw,42px)] leading-none">
-              {loading ? "…" : formatNumber(value)}
+              {loading ? <QuietLoadingIndicator label={`Loading ${label}`} /> : formatNumber(value)}
             </p>
           </article>
         ))}
